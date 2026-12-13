@@ -1,4 +1,5 @@
 import { createTokens, isBlankable } from './cloze-engine.js';
+import { attachHoverBackdrop, attachSlidingIndicator } from './motion-kit.js';
 
 export function formatAnchorsText(anchors = []) {
     return anchors.map((anchor) => `${anchor.term} | ${anchor.type === 'function' ? '虚词' : '实词'}`).join('\n');
@@ -40,6 +41,8 @@ export function createLibrarySheet({
     let focusedIndex = 0;
     let visibleWorks = [];
     const blankableCountCache = new Map();
+    const stageSlider = attachSlidingIndicator(elements.stageFilterBar, { itemSelector: '.seg-btn' });
+    const hoverBackdrop = attachHoverBackdrop(elements.list, { rowSelector: '.library-row' });
 
     function getBlankableCount(work) {
         const key = `${work.id}:${work.text?.length ?? 0}`;
@@ -86,20 +89,23 @@ export function createLibrarySheet({
         elements.dynastyFilter.value = store.state.dynastyFilter;
     }
 
-    function renderStagePills() {
+    function renderStagePills(immediate = false) {
         elements.stageFilterBar.querySelectorAll('[data-stage]').forEach((btn) => {
             const active = btn.dataset.stage === store.state.stageFilter;
             btn.classList.toggle('is-active', active);
             btn.setAttribute('aria-pressed', String(active));
         });
+        stageSlider.sync(immediate);
     }
 
-    function syncRowFocus() {
+    function syncRowFocus(immediate = false) {
         const rows = elements.list.querySelectorAll('.library-row');
         rows.forEach((row, index) => {
             row.classList.toggle('is-focused', index === focusedIndex);
         });
-        rows[focusedIndex]?.scrollIntoView?.({ block: 'nearest' });
+        const focusedRow = rows[focusedIndex];
+        focusedRow?.scrollIntoView?.({ block: 'nearest' });
+        if (focusedRow) hoverBackdrop.moveTo(focusedRow, immediate);
     }
 
     function renderList() {
@@ -162,11 +168,15 @@ export function createLibrarySheet({
     function openBrowse(trigger) {
         opener = trigger ?? document.activeElement;
         renderDynasties();
-        renderStagePills();
+        renderStagePills(true);
         renderList();
         setMode('browse');
         if (!dialog.open) dialog.showModal();
-        requestAnimationFrame(() => elements.searchInput?.focus());
+        requestAnimationFrame(() => {
+            stageSlider.sync(true);
+            syncRowFocus(true);
+            elements.searchInput?.focus();
+        });
     }
 
     function openEdit(isNew = false) {

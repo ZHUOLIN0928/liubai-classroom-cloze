@@ -4,6 +4,7 @@ import { createTokens } from '../cloze-engine.js';
 import { pageSignature, paginateTokens, resolvePaperTheme } from '../export-engine.js';
 import { createHistoryStack, createStore } from '../state-store.js';
 import { filterWorks, formatAnchorsText, parseAnchorsText } from '../library-sheet.js';
+import { createSpring } from '../motion-kit.js';
 
 function memoryStorage(seed = {}) {
     const map = new Map(Object.entries(seed));
@@ -80,4 +81,11 @@ test('library-sheet helpers filter works and roundtrip anchors accurately', () =
         { term: '学', type: 'content' }
     ]);
     assert.equal(formatAnchorsText(parsed), '而 | 虚词\n学 | 实词');
+});
+
+test('createSpring settles synchronously in headless Node environment', () => {
+    const values = [];
+    const spring = createSpring({ response: 0.25, dampingRatio: 1.0 });
+    spring.to(42, (v) => values.push(v));
+    assert.equal(values.at(-1), 42);
 });

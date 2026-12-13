@@ -4,6 +4,7 @@ import { clearGlyphMeasureCache } from './export-engine.js';
 import { COLOR_MODE_KEY, createStore } from './state-store.js';
 import { createPreviewController, ensureWenkaiFont, isWenkaiLoaded } from './preview-renderer.js';
 import { createLibrarySheet } from './library-sheet.js';
+import { attachSlidingIndicator } from './motion-kit.js';
 
 class FeedbackSound {
     constructor(muted = false) {
@@ -256,6 +257,19 @@ function renderThemeToggle() {
         : '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a9 9 0 1 0 9 9 7 7 0 0 1-9-9Z"/></svg>';
 }
 
+const slidingIndicators = {
+    strategy: attachSlidingIndicator(dom.strategyControl, { itemSelector: '.dock-pill' }),
+    mobilePane: attachSlidingIndicator(dom.mobilePaneSwitch, { itemSelector: '.pane-switch__btn' }),
+    ratio: attachSlidingIndicator(dom.ratioControl, { itemSelector: '.seg-btn' }),
+    blankStyle: attachSlidingIndicator(dom.blankStyleControl, { itemSelector: '.seg-btn' }),
+    paragraphMode: attachSlidingIndicator(dom.paragraphModeControl, { itemSelector: '.seg-btn' }),
+    titleMode: attachSlidingIndicator(dom.titleModeControl, { itemSelector: '.seg-btn' })
+};
+
+function syncAllSliders(immediate = false) {
+    Object.values(slidingIndicators).forEach((ctrl) => ctrl.sync(immediate));
+}
+
 function renderWorkspaceChrome() {
     dom.workspaceShell.dataset.inspector = state.inspectorOpen ? 'open' : 'closed';
     dom.workspaceShell.dataset.pane = state.mobilePane;
@@ -265,6 +279,8 @@ function renderWorkspaceChrome() {
         btn.classList.toggle('is-active', active);
         btn.setAttribute('aria-selected', String(active));
     });
+    slidingIndicators.mobilePane.sync();
+    requestAnimationFrame(() => syncAllSliders(true));
 }
 
 function renderInspectorControls() {
@@ -303,6 +319,10 @@ function renderInspectorControls() {
         ? '仅首页显示篇名与作者，后续页直接正文。'
         : '每页顶部显示篇名与作者。';
     updateFontStatus();
+    slidingIndicators.ratio.sync();
+    slidingIndicators.blankStyle.sync();
+    slidingIndicators.paragraphMode.sync();
+    slidingIndicators.titleMode.sync();
 }
 
 /* ---------- Reactive Floating Strategy Dock ---------- */
@@ -341,6 +361,7 @@ function renderStrategyDock() {
     dom.strategyControl.querySelectorAll('[data-strategy]').forEach((btn) => {
         btn.classList.toggle('is-active', btn.dataset.strategy === state.strategy);
     });
+    slidingIndicators.strategy.sync();
     renderStrategyParams();
 }
 
@@ -931,5 +952,12 @@ document.addEventListener('keydown', (event) => {
 });
 
 /* Initialize */
+document.querySelector('.advanced-layout')?.addEventListener('toggle', () => {
+    requestAnimationFrame(() => {
+        slidingIndicators.paragraphMode.sync(true);
+        slidingIndicators.titleMode.sync(true);
+    });
+});
 store.resetTokens();
 renderAll();
+requestAnimationFrame(() => syncAllSliders(true));

@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "test": "node --test test/*.test.mjs",
-    "check": "node --check cloze-engine.js && node --check strategy-engine.js && node --check export-engine.js && node --check state-store.js && node --check preview-renderer.js && node --check library-sheet.js && node --check app.js && node --check scripts/export-lnk-library.mjs && node --check scripts/verify-content-library.mjs && node --check scripts/build-public-release.mjs",
+    "check": "node --check cloze-engine.js && node --check strategy-engine.js && node --check export-engine.js && node --check state-store.js && node --check preview-renderer.js && node --check library-sheet.js && node --check motion-kit.js && node --check app.js && node --check scripts/export-lnk-library.mjs && node --check scripts/verify-content-library.mjs && node --check scripts/build-public-release.mjs",
     "export:lnk-library": "node scripts/export-lnk-library.mjs",
     "verify:library": "node scripts/verify-content-library.mjs",
     "build:public-release": "node scripts/build-public-release.mjs"

@@ -235,11 +235,14 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 }
 
 .pane-switch {
+  position: relative;
   display: none;
   padding: 3px;
   gap: 2px;
 }
 .pane-switch__btn {
+  position: relative;
+  z-index: 1;
   height: 28px;
   padding: 0 12px;
   border: 0;
@@ -254,6 +257,78 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   background: var(--card-bg);
   color: var(--ink);
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+.pane-switch.has-sliding-thumb .pane-switch__btn.is-active {
+  background: transparent;
+  box-shadow: none;
+}
+.pane-switch .has-sliding-thumb {
+  position: relative;
+}
+.stage-pills {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+.stage-pills .sliding-thumb {
+  border-radius: 8px;
+  background: var(--accent);
+}
+.stage-pills.has-sliding-thumb .seg-btn.is-active {
+  background: transparent;
+  color: var(--accent-ink);
+}
+.sliding-thumb {
+  border-radius: 999px;
+  background: var(--card-bg);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+:root[data-theme="dark"] .pane-switch .has-sliding-thumb {
+  position: relative;
+}
+.stage-pills {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+.stage-pills .sliding-thumb {
+  border-radius: 8px;
+  background: var(--accent);
+}
+.stage-pills.has-sliding-thumb .seg-btn.is-active {
+  background: transparent;
+  color: var(--accent-ink);
+}
+.sliding-thumb {
+  background: var(--surface-hover);
+  box-shadow: none;
+}
+
+.has-sliding-thumb {
+  position: relative;
+}
+.stage-pills {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+.stage-pills .sliding-thumb {
+  border-radius: 8px;
+  background: var(--accent);
+}
+.stage-pills.has-sliding-thumb .seg-btn.is-active {
+  background: transparent;
+  color: var(--accent-ink);
+}
+.sliding-thumb {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 0;
+  pointer-events: none;
+  opacity: 0;
+  will-change: transform, width, height;
+  transition: transform 260ms var(--ease-morph), width 260ms var(--ease-morph), height 260ms var(--ease-morph), opacity 160ms var(--ease-out);
 }
 
 .icon-group {
@@ -311,12 +386,21 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   gap: 24px;
   align-items: start;
   min-height: 100dvh;
+  transition: grid-template-columns 280ms var(--ease-morph), gap 280ms var(--ease-morph);
 }
 .workspace-shell[data-inspector="closed"] {
-  grid-template-columns: minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) 0px;
+  gap: 0;
 }
 .workspace-shell[data-inspector="closed"] .inspector-pane {
-  display: none;
+  opacity: 0;
+  transform: translateX(14px);
+  pointer-events: none;
+  visibility: hidden;
+  padding: 0;
+  border-width: 0;
+  max-height: 0;
+  overflow: hidden;
 }
 
 .editor-pane {
@@ -422,18 +506,37 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   color: transparent;
   background: var(--blank-bg);
 }
-.text-editor[data-blank-style="underline"] .char-node.is-blank::after {
+.char-node.type-char::after {
   content: "";
   position: absolute;
+  pointer-events: none;
+  opacity: 0;
+}
+.text-editor[data-blank-style="underline"] .char-node.type-char::after {
   left: 14%;
   right: 14%;
   bottom: 20%;
   height: 2px;
   border-radius: 1px;
   background: var(--ink);
+  transform: scaleX(0);
+  transform-origin: left center;
+  transition: transform 200ms var(--ease-morph), opacity 140ms var(--ease-out);
 }
-.text-editor[data-blank-style="box"] .char-node.is-blank {
-  border-color: var(--blank-border);
+.text-editor[data-blank-style="underline"] .char-node.is-blank::after {
+  transform: scaleX(1);
+  opacity: 1;
+}
+.text-editor[data-blank-style="box"] .char-node.type-char::after {
+  inset: 10% 8%;
+  border-radius: 5px;
+  border: 1.5px solid var(--blank-border);
+  transform: scale(0.84);
+  transition: transform 190ms var(--ease-morph), opacity 140ms var(--ease-out);
+}
+.text-editor[data-blank-style="box"] .char-node.is-blank::after {
+  transform: scale(1);
+  opacity: 1;
 }
 .text-editor[data-blank-style="space"] .char-node.is-blank {
   background: var(--blank-bg);
@@ -464,6 +567,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   box-shadow: var(--glass-shadow);
 }
 .strategy-dock {
+  position: relative;
   display: inline-flex;
   align-items: center;
   flex-wrap: wrap;
@@ -473,7 +577,29 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   border-radius: 999px;
   max-width: 100%;
 }
+.strategy-dock .has-sliding-thumb {
+  position: relative;
+}
+.stage-pills {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+.stage-pills .sliding-thumb {
+  border-radius: 8px;
+  background: var(--accent);
+}
+.stage-pills.has-sliding-thumb .seg-btn.is-active {
+  background: transparent;
+  color: var(--accent-ink);
+}
+.sliding-thumb {
+  border-radius: 999px;
+  background: var(--accent);
+}
 .dock-pill {
+  position: relative;
+  z-index: 1;
   height: 32px;
   padding: 0 13px;
   border: 0;
@@ -483,7 +609,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   font-size: 13px;
   font-weight: 500;
   white-space: nowrap;
-  transition: background-color 150ms var(--ease-out), color 150ms var(--ease-out), transform 140ms var(--ease-out);
+  transition: background-color 150ms var(--ease-out), color 180ms var(--ease-out), transform 140ms var(--ease-out);
 }
 .dock-pill:hover {
   color: var(--ink);
@@ -493,6 +619,13 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .dock-pill.is-active {
   background: var(--accent);
   color: var(--accent-ink);
+}
+.strategy-dock.has-sliding-thumb .dock-pill.is-active {
+  background: transparent;
+  color: var(--accent-ink);
+}
+.strategy-dock.has-sliding-thumb .dock-pill.is-active:hover {
+  background: transparent;
 }
 
 .strategy-popover {
@@ -557,6 +690,9 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   padding: 16px;
   display: grid;
   gap: 16px;
+  opacity: 1;
+  transform: translateX(0);
+  transition: opacity 200ms var(--ease-out), transform 260ms var(--ease-morph);
 }
 :root[data-theme="dark"] .inspector-pane {
   border-color: var(--line-subtle);
@@ -646,6 +782,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 }
 
 .seg-row {
+  position: relative;
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
@@ -654,7 +791,29 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   background: var(--card-bg);
   border: 1px solid var(--line-subtle);
 }
+.seg-row .has-sliding-thumb {
+  position: relative;
+}
+.stage-pills {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+.stage-pills .sliding-thumb {
+  border-radius: 8px;
+  background: var(--accent);
+}
+.stage-pills.has-sliding-thumb .seg-btn.is-active {
+  background: transparent;
+  color: var(--accent-ink);
+}
+.sliding-thumb {
+  border-radius: 8px;
+  background: var(--accent);
+}
 .seg-btn {
+  position: relative;
+  z-index: 1;
   flex: 1 1 auto;
   height: 28px;
   padding: 0 8px;
@@ -665,11 +824,15 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   font-size: 12px;
   font-weight: 500;
   white-space: nowrap;
-  transition: background-color 140ms var(--ease-out), color 140ms var(--ease-out);
+  transition: background-color 140ms var(--ease-out), color 170ms var(--ease-out);
 }
 .seg-btn:hover { color: var(--ink); }
 .seg-btn.is-active {
   background: var(--accent);
+  color: var(--accent-ink);
+}
+.seg-row.has-sliding-thumb .seg-btn.is-active {
+  background: transparent;
   color: var(--accent-ink);
 }
 
@@ -761,6 +924,11 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   display: grid;
   gap: 12px;
   padding-top: 12px;
+  animation: panel-reveal 200ms var(--ease-out) both;
+}
+@keyframes panel-reveal {
+  from { opacity: 0; transform: translateY(-4px); }
+  to { opacity: 1; transform: translateY(0); }
 }
 .slider-field {
   display: grid;
@@ -791,6 +959,15 @@ dialog.sheet-dialog {
   background: var(--card-bg);
   color: var(--ink);
   box-shadow: 0 24px 64px rgba(0, 0, 0, 0.24);
+  opacity: 1;
+  transform: translateY(0) scale(1);
+  transition: opacity 200ms var(--ease-out), transform 260ms var(--ease-morph);
+}
+@starting-style {
+  dialog.sheet-dialog[open] {
+    opacity: 0;
+    transform: translateY(10px) scale(0.97);
+  }
 }
 :root[data-theme="dark"] dialog.sheet-dialog {
   background: #18181a;
@@ -801,6 +978,13 @@ dialog.sheet-dialog::backdrop {
   background: rgba(0, 0, 0, 0.36);
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
+  opacity: 1;
+  transition: opacity 200ms var(--ease-out);
+}
+@starting-style {
+  dialog.sheet-dialog[open]::backdrop {
+    opacity: 0;
+  }
 }
 dialog.preview-dialog {
   width: min(980px, calc(100vw - 28px));
@@ -888,13 +1072,29 @@ dialog.preview-dialog {
 
 /* Spacious Separated Rows inside Library Sheet */
 .library-list {
+  position: relative;
   max-height: 40dvh;
   overflow-y: auto;
   overscroll-behavior: contain;
   margin: 0 -6px;
   padding: 0 6px;
 }
+.hover-list__bg {
+  position: absolute;
+  left: 6px;
+  right: 6px;
+  top: 0;
+  border-radius: 10px;
+  background: var(--surface);
+  pointer-events: none;
+  z-index: 0;
+  opacity: 0;
+  will-change: transform, height;
+  transition: opacity 160ms var(--ease-out);
+}
 .library-row {
+  position: relative;
+  z-index: 1;
   width: 100%;
   display: flex;
   align-items: center;
@@ -911,6 +1111,10 @@ dialog.preview-dialog {
 .library-row:hover,
 .library-row.is-focused {
   background: var(--surface);
+}
+.library-list.has-hover-bg .library-row:hover,
+.library-list.has-hover-bg .library-row.is-focused {
+  background: transparent;
 }
 .library-row[aria-current="true"] strong::after {
   content: " · 当前";
