@@ -262,44 +262,12 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   background: transparent;
   box-shadow: none;
 }
-.pane-switch .has-sliding-thumb {
-  position: relative;
-}
-.stage-pills {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-}
-.stage-pills .sliding-thumb {
-  border-radius: 8px;
-  background: var(--accent);
-}
-.stage-pills.has-sliding-thumb .seg-btn.is-active {
-  background: transparent;
-  color: var(--accent-ink);
-}
-.sliding-thumb {
+.pane-switch .sliding-thumb {
   border-radius: 999px;
   background: var(--card-bg);
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
 }
-:root[data-theme="dark"] .pane-switch .has-sliding-thumb {
-  position: relative;
-}
-.stage-pills {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-}
-.stage-pills .sliding-thumb {
-  border-radius: 8px;
-  background: var(--accent);
-}
-.stage-pills.has-sliding-thumb .seg-btn.is-active {
-  background: transparent;
-  color: var(--accent-ink);
-}
-.sliding-thumb {
+:root[data-theme="dark"] .pane-switch .sliding-thumb {
   background: var(--surface-hover);
   box-shadow: none;
 }
@@ -577,23 +545,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   border-radius: 999px;
   max-width: 100%;
 }
-.strategy-dock .has-sliding-thumb {
-  position: relative;
-}
-.stage-pills {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-}
-.stage-pills .sliding-thumb {
-  border-radius: 8px;
-  background: var(--accent);
-}
-.stage-pills.has-sliding-thumb .seg-btn.is-active {
-  background: transparent;
-  color: var(--accent-ink);
-}
-.sliding-thumb {
+.strategy-dock .sliding-thumb {
   border-radius: 999px;
   background: var(--accent);
 }
@@ -791,23 +743,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   background: var(--card-bg);
   border: 1px solid var(--line-subtle);
 }
-.seg-row .has-sliding-thumb {
-  position: relative;
-}
-.stage-pills {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-}
-.stage-pills .sliding-thumb {
-  border-radius: 8px;
-  background: var(--accent);
-}
-.stage-pills.has-sliding-thumb .seg-btn.is-active {
-  background: transparent;
-  color: var(--accent-ink);
-}
-.sliding-thumb {
+.seg-row .sliding-thumb {
   border-radius: 8px;
   background: var(--accent);
 }
