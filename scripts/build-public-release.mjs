@@ -39,7 +39,7 @@ async function copyPublicSource(destination) {
         '.git', '.github', '.gitignore', '.gitattributes', '.runtime',
         'LICENSE', 'README.md', 'package.json',
         'content-library.json', 'content-library-data.js',
-        'docx-engine.js', 'landing', 'node_modules', 'scripts', 'test', 'vendor'
+        'docx-engine.js', 'landing', 'legacy', 'node_modules', 'scripts', 'test', 'vendor'
     ]);
     await mkdir(destination, { recursive: true });
     for (const entry of await readdir(sourceDirectory, { withFileTypes: true })) {
@@ -52,6 +52,11 @@ async function copyPublicSource(destination) {
 
 async function copyLanding(destination) {
     await cp(resolve(sourceDirectory, 'landing', 'index.html'), resolve(destination, 'index.html'));
+}
+
+async function copyLegacy(destination) {
+    const legacySource = resolve(sourceDirectory, 'legacy');
+    await cp(legacySource, resolve(destination, 'legacy'), { recursive: true });
 }
 
 async function buildLibraryModule(payload, destination) {
@@ -94,11 +99,14 @@ if (
 
 const payload = await readLibrary(contentPath);
 const workbenchDirectory = resolve(outputDirectory, 'workbench');
+const legacyWorkbenchDirectory = resolve(outputDirectory, 'legacy', 'workbench');
 await rm(outputDirectory, { recursive: true, force: true });
 await mkdir(outputDirectory, { recursive: true });
 await copyLanding(outputDirectory);
 await copyPublicSource(workbenchDirectory);
 await buildLibraryModule(payload, workbenchDirectory);
+await copyLegacy(outputDirectory);
+await buildLibraryModule(payload, legacyWorkbenchDirectory);
 
 const result = {
     outputDirectory,
