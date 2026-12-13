@@ -1,118 +1,348 @@
 <!doctype html>
-<html lang="zh-CN" data-workspace="library" data-theme="light">
+<html lang="zh-CN">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="color-scheme" content="light dark">
-  <title>留白 · 课堂挖空</title>
-  <link rel="preload" href="./assets/fonts/LXGWWenKai-Regular.ttf" as="font" type="font/ttf" crossorigin>
-  <link rel="stylesheet" href="./styles.css?v=20260814-workspace-refresh">
+  <meta name="theme-color" id="metaThemeColor" content="#ffffff">
+  <title>留白 · 在线课堂挖空工作台</title>
+  <script>
+    (function () {
+      var key = 'liubai-color-mode';
+      var saved = null;
+      try { saved = localStorage.getItem(key); } catch (e) {}
+      var dark = saved === 'dark' || (saved !== 'light' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+      var theme = dark ? 'dark' : 'light';
+      var root = document.documentElement;
+      root.dataset.theme = theme;
+      root.style.colorScheme = theme;
+      var meta = document.getElementById('metaThemeColor');
+      if (meta) meta.content = dark ? '#000000' : '#ffffff';
+    })();
+  </script>
+  <link rel="stylesheet" href="./styles.css?v=20261213-online">
 </head>
 <body>
-  <header class="topbar" aria-label="课堂挖空工具栏">
-    <a class="brand" href="#studio" aria-label="留白课堂挖空工具首页"><span class="brand-mark" aria-hidden="true"><img src="./assets/liubai-mark.png" alt=""></span><span>留白</span><span class="brand-subtitle">课堂挖空</span></a>
-    <p class="status" id="libraryStatus" aria-live="polite">正在载入内容库…</p>
-    <nav class="task-nav" aria-label="工作台步骤" id="taskNav"><button class="task-tab active" data-view="library" type="button"><b>1</b>选课文</button><button class="task-tab" data-view="edit" type="button"><b>2</b>设留白</button><button class="task-tab" data-view="layout" type="button"><b>3</b>调版式</button><button class="task-tab" data-view="export" type="button"><b>4</b>检查导出</button></nav>
-    <div class="top-actions"><button class="icon-button audio-control" id="soundToggle" type="button" aria-pressed="false" aria-label="关闭交互音效" title="交互音效"></button><button class="icon-button" id="themeToggle" type="button" aria-label="切换深浅色主题" title="切换深浅色主题">◐</button><button class="button primary" id="exportButton" type="button">导出文件</button></div>
+  <div class="ios-progressive-blur" aria-hidden="true">
+    <div class="blur-layer l1"></div>
+    <div class="blur-layer l2"></div>
+    <div class="blur-layer l3"></div>
+    <div class="blur-layer l4"></div>
+    <div class="ios-blur-tint"></div>
+  </div>
+
+  <header class="topbar" aria-label="工作台顶栏">
+    <div class="topbar__inner">
+      <div class="topbar__left">
+        <a class="brand-pill" href="../" aria-label="返回留白官网">
+          <svg class="brand-svg" width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <rect x="2" y="2" width="20" height="20" rx="5" stroke="currentColor" stroke-width="1.8"/>
+            <rect x="8.5" y="8.5" width="7" height="7" rx="1.5" fill="currentColor"/>
+          </svg>
+          <span class="brand-name">留白</span>
+        </a>
+
+        <button class="work-switcher" id="workSwitcherBtn" type="button" aria-haspopup="dialog" aria-label="切换或管理课文 (⌘K)">
+          <span class="work-switcher__title" id="workSwitcherTitle">载入中…</span>
+          <span class="work-switcher__meta" id="workSwitcherMeta"></span>
+          <kbd class="kbd-hint" aria-hidden="true">⌘K</kbd>
+        </button>
+      </div>
+
+      <div class="topbar__center">
+        <div class="pane-switch" id="mobilePaneSwitch" role="tablist" aria-label="工作区视图">
+          <button class="pane-switch__btn is-active" type="button" role="tab" aria-selected="true" data-pane="edit">编辑</button>
+          <button class="pane-switch__btn" type="button" role="tab" aria-selected="false" data-pane="preview">预览</button>
+        </div>
+        <div class="status-pill tabular" id="blankSummary" aria-live="polite">0 / 0 字 · 0%</div>
+      </div>
+
+      <div class="topbar__right">
+        <div class="icon-group" role="group" aria-label="编辑与界面控制">
+          <button class="glass-icon-btn" id="undoBtn" type="button" disabled aria-label="撤销 (⌘Z)" title="撤销 (⌘Z)">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5v0a5.5 5.5 0 0 1-5.5 5.5H11"/>
+            </svg>
+          </button>
+          <button class="glass-icon-btn" id="redoBtn" type="button" disabled aria-label="重做 (⌘⇧Z)" title="重做 (⌘⇧Z)">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="m15 14 5-5-5-5"/><path d="M20 9H9.5A5.5 5.5 0 0 0 4 14.5v0A5.5 5.5 0 0 0 9.5 20H13"/>
+            </svg>
+          </button>
+          <button class="glass-icon-btn inspector-toggle" id="inspectorToggleBtn" type="button" aria-pressed="true" aria-label="显示或隐藏排版检视器 (⌘I)" title="排版检视器 (⌘I)">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="3" y="4" width="18" height="16" rx="3"/><path d="M15 4v16"/>
+            </svg>
+          </button>
+          <button class="glass-icon-btn" id="soundToggleBtn" type="button" aria-pressed="false" aria-label="切换交互音效" title="交互音效"></button>
+          <button class="glass-icon-btn" id="themeToggleBtn" type="button" aria-label="切换深浅色外观" title="切换外观"></button>
+        </div>
+
+        <button class="pill-cta" id="exportBtn" type="button" aria-haspopup="dialog">
+          <span>导出</span>
+        </button>
+      </div>
+    </div>
   </header>
 
-  <main id="studio" class="studio-shell">
-    <section class="library-panel task-view" data-view="library" aria-label="内容库">
-      <div class="panel-heading"><div><p class="eyebrow">第一步</p><h1>选一篇课文</h1></div><button class="icon-button" id="contentWorkbench" type="button" aria-label="打开内容工作台" title="内容工作台">＋</button></div>
-      <label class="search"><span aria-hidden="true">⌕</span><input id="searchWorks" type="search" placeholder="搜索篇名、作者或学段"></label>
-      <div class="library-filters" aria-label="筛选内容库"><label>学段<select id="stageFilter"><option value="all">全部学段</option><option value="初中">初中</option><option value="高中">高中</option><option value="自建">自建</option></select></label><label>朝代<select id="dynastyFilter"><option value="all">全部朝代</option></select></label></div>
-      <p class="library-result" id="libraryResult">正在整理课文…</p>
-      <div class="library-list" id="libraryList" aria-live="polite"></div>
-      <input id="libraryFile" type="file" accept="application/json" hidden>
-    </section>
+  <main class="workspace-shell" id="workspaceShell" data-pane="edit" data-inspector="open">
+    <section class="editor-pane" aria-label="正文挖空画布">
+      <div class="editor-surface">
+        <header class="work-header">
+          <div class="work-header__text">
+            <p class="work-header__eyebrow" id="workMeta">本机内容库</p>
+            <h1 class="work-header__title" id="workTitle">载入中</h1>
+            <p class="work-header__author" id="workAuthor">—</p>
+          </div>
+          <div class="work-header__actions">
+            <button class="quiet-chip" id="quickEditWorkBtn" type="button">编辑原文</button>
+          </div>
+        </header>
 
-    <section class="selection-panel task-view" data-view="library" aria-label="当前选定课文">
-      <div class="selection-kicker"><span>当前课文</span><span id="selectionBlankable">0 字可挖空</span></div>
-      <div>
-        <p class="eyebrow" id="selectionMeta">本机内容库</p>
-        <h2 id="selectionTitle">载入中</h2>
-        <p class="selection-author" id="selectionAuthor">—</p>
+        <div id="textEditor" class="text-editor" data-blank-style="underline" role="group" aria-label="正文逐字挖空区，点按单字或横向拖动连续留白"></div>
       </div>
-      <p class="selection-excerpt" id="selectionExcerpt">正在载入课文内容。</p>
-      <div class="selection-actions"><button class="button primary" id="startEditing" type="button">开始挖空</button><button class="button quiet" id="openEdit" type="button">编辑课文</button></div>
-      <p class="selection-hint">文本与设置只保存在这台设备。选择课文后，可直接设定留白规则并调整版式。</p>
+
+      <div class="strategy-dock-wrap" aria-label="快捷挖空策略">
+        <div class="strategy-popover" id="strategyParams" hidden aria-live="polite"></div>
+        <nav class="strategy-dock" id="strategyControl" aria-label="挖空策略栏">
+          <button class="dock-pill is-active" data-strategy="reset" type="button">全显</button>
+          <button class="dock-pill" data-strategy="interval" type="button">间隔</button>
+          <button class="dock-pill" data-strategy="word-type" type="button">词性</button>
+          <button class="dock-pill" data-strategy="sentence" type="button">句首尾</button>
+          <button class="dock-pill" data-strategy="middle" type="button">留首尾</button>
+          <button class="dock-pill" data-strategy="random" type="button">随机</button>
+          <button class="dock-pill" data-strategy="all" type="button">全隐</button>
+        </nav>
+      </div>
     </section>
 
-    <section class="workbench task-view" data-view="edit layout export" aria-label="课堂资料工作面">
-      <section class="work-title task-view" data-view="edit layout export"><div><p class="eyebrow" id="workMeta">本机内容库</p><h2 id="workTitle">载入中</h2><p id="workAuthor">—</p></div><div class="blank-meter"><span>已挖空</span><strong id="workBlankCount">0</strong><span>字</span></div></section>
-
-      <section class="ink-card config-card task-view" data-view="edit" aria-label="提取规则与配置中心">
-        <div class="section-label"><span>挖空规则</span><small>选择一种方式，再微调参数</small></div>
-        <div class="preset-row" id="strategyControl">
-          <button class="capsule active" data-strategy="reset" type="button">全部显示</button><button class="capsule" data-strategy="interval" type="button">格子隐藏</button><button class="capsule" data-strategy="word-type" type="button">按词性隐藏</button><button class="capsule" data-strategy="sentence" type="button">按句子隐藏</button><button class="capsule" data-strategy="middle" type="button">保留首尾</button><button class="capsule" data-strategy="random" type="button">随机比例隐藏</button><button class="capsule" data-strategy="all" type="button">全部隐藏</button>
+    <aside class="inspector-pane" id="inspectorPane" aria-label="成品预览与版式检视器">
+      <section class="inspector-section">
+        <div class="inspector-head">
+          <div>
+            <h2>分页预览</h2>
+            <p class="inspector-sub tabular" id="pageEstimate">正在计算…</p>
+          </div>
+          <div class="inspector-head__right">
+            <span class="count-badge tabular" id="pageBadge">1 页</span>
+            <button class="quiet-chip" id="openLightboxBtn" type="button" title="放大预览 (Space)">放大</button>
+          </div>
         </div>
-        <section id="advancedSettings" class="advanced-settings" aria-live="polite"></section>
+        <div class="page-preview-list" id="pagePreviewList"></div>
       </section>
 
-      <section class="ink-card workspace-card task-view" data-view="edit" aria-label="配置预览区">
-        <div class="workspace-header"><div><span class="workspace-title">逐字预览</span><small>点击单字，或横向拖动调整留白</small></div><div class="edit-info-hud"><span>已隐藏: <strong id="blankCount">0</strong> / <strong id="totalCount">0</strong></span><span aria-hidden="true">|</span><span>比例: <strong id="blankPercent">0%</strong></span><button class="mini-undo" id="undoButton" type="button" disabled>撤销</button></div></div>
-        <div id="textEditor" class="text-editor config-preview" aria-label="配置预览区，点按或拖动字符以切换挖空"></div>
-      </section>
-
-      <section class="ink-card export-settings task-view" data-view="layout" aria-label="图片版式">
-        <div class="section-label"><span>页面与排版</span><small id="pageEstimate">正在计算分页…</small></div>
-        <div class="setting-grid">
-          <fieldset><legend>画布版式</legend><div class="chip-row" id="ratioControl"><button class="chip selected" data-ratio="16:9" type="button">宽版</button><button class="chip" data-ratio="4:3" type="button">标准</button><button class="chip" data-ratio="a4-landscape" type="button">A4 横</button><button class="chip" data-ratio="a4-portrait" type="button">A4 纵</button></div><label class="inline-input">自定义 <input id="customRatio" inputmode="decimal" placeholder="如 3:2"></label></fieldset>
-          <fieldset><legend>空格样式</legend><div class="chip-row" id="blankStyleControl"><button class="chip selected" data-style="underline" type="button">下划线</button><button class="chip" data-style="box" type="button">方框</button><button class="chip" data-style="space" type="button">留白</button></div></fieldset>
-          <fieldset><legend>段落分页</legend><div class="segment-control paragraph-mode-control" id="paragraphModeControl"><button class="chip selected" data-paragraph-mode="newline" type="button">换行分段</button><button class="chip" data-paragraph-mode="page" type="button">一段一页</button></div><small class="font-status" id="paragraphModeStatus">段落间留出空白；能放下时不会拆开。</small></fieldset>
-          <fieldset><legend>标题显示</legend><div class="segment-control" id="titleModeControl"><button class="chip" data-title-mode="first" type="button">只在首页</button><button class="chip selected" data-title-mode="every" type="button">每页都显示</button></div><small class="font-status" id="titleModeStatus">每页显示篇名与作者信息。</small></fieldset>
-          <fieldset><legend>导出字体</legend><label class="font-picker"><select id="fontFamily"><option value="serif">教材宋体</option><option value="wenkai">霞鹜文楷</option><option value="system-serif">系统宋体</option><option value="system-sans">系统黑体</option><option value="custom">临时导入字体</option></select><button class="button quiet" id="importFont" type="button">导入字体</button><input id="fontFile" type="file" accept=".ttf,.otf,.woff,.woff2,font/ttf,font/otf,font/woff,font/woff2" hidden></label><small class="font-status" id="fontStatus">内置：霞鹜文楷（SIL OFL 1.1）与系统字体。</small></fieldset>
-          <fieldset><legend>背景色</legend><label class="color-picker"><input id="exportBackground" type="color" value="#f4f0e6"><span>用于 PNG 导出</span></label></fieldset>
-          <fieldset><legend>导出字号 <output id="fontSizeOutput">54 px</output></legend><input id="fontSize" type="range" min="28" max="96" step="2" value="54"></fieldset>
-          <fieldset><legend>行距 <output id="lineHeightOutput">1.82</output></legend><input id="lineHeight" type="range" min="1.35" max="2.2" step=".05" value="1.82"></fieldset>
-          <fieldset><legend>页边距 <output id="marginOutput">7.5%</output></legend><input id="marginRatio" type="range" min="4" max="14" step=".5" value="7.5"></fieldset>
+      <section class="inspector-section inspector-controls">
+        <div class="control-block">
+          <span class="control-label">画布比例</span>
+          <div class="seg-row" id="ratioControl">
+            <button class="seg-btn is-active" data-ratio="16:9" type="button">16:9</button>
+            <button class="seg-btn" data-ratio="4:3" type="button">4:3</button>
+            <button class="seg-btn" data-ratio="a4-landscape" type="button">A4 横</button>
+            <button class="seg-btn" data-ratio="a4-portrait" type="button">A4 纵</button>
+          </div>
+          <label class="inline-field">
+            <span>自定义比例</span>
+            <input id="customRatio" inputmode="decimal" placeholder="如 3:2" aria-label="自定义画布比例">
+          </label>
         </div>
-      </section>
-    </section>
 
-    <aside class="preview-panel task-view" data-view="layout export" aria-label="导出图片预览">
-      <div class="panel-heading"><div><p class="eyebrow">输出检查</p><h2>页面预览</h2></div><span class="page-badge" id="pageBadge">1 张</span></div>
-      <p class="preview-note">版式修改会立即反映在这里。点击页面可放大检查。</p>
-      <div class="page-preview-list" id="pagePreviewList"></div>
+        <div class="control-block">
+          <span class="control-label">留白样式</span>
+          <div class="seg-row" id="blankStyleControl">
+            <button class="seg-btn is-active" data-style="underline" type="button">下划线</button>
+            <button class="seg-btn" data-style="box" type="button">方框</button>
+            <button class="seg-btn" data-style="space" type="button">留白</button>
+          </div>
+        </div>
+
+        <div class="control-block">
+          <span class="control-label">导出字体</span>
+          <div class="font-row">
+            <select id="fontFamily" aria-label="选择导出字体">
+              <option value="serif">系统宋体</option>
+              <option value="wenkai">霞鹜文楷</option>
+              <option value="system-serif">传统衬线</option>
+              <option value="system-sans">系统黑体</option>
+              <option value="custom">自定义字体</option>
+            </select>
+            <button class="quiet-chip" id="importFontBtn" type="button">导入</button>
+            <input id="fontFile" type="file" accept=".ttf,.otf,.woff,.woff2,font/ttf,font/otf,font/woff,font/woff2" hidden>
+          </div>
+          <p class="control-hint" id="fontStatus">零首屏阻塞；选中霞鹜文楷时按需加载。</p>
+        </div>
+
+        <div class="control-block">
+          <span class="control-label">纸面底色</span>
+          <div class="paper-swatches" id="paperSwatches">
+            <button class="swatch-btn is-active" type="button" data-color="#ffffff" aria-label="纯白纸面">
+              <span class="swatch-dot" style="background:#ffffff"></span><span>纯白</span>
+            </button>
+            <button class="swatch-btn" type="button" data-color="#f5f2eb" aria-label="暖宣纸面">
+              <span class="swatch-dot" style="background:#f5f2eb"></span><span>暖宣</span>
+            </button>
+            <button class="swatch-btn" type="button" data-color="#18181a" aria-label="墨黑纸面">
+              <span class="swatch-dot" style="background:#18181a"></span><span>墨黑</span>
+            </button>
+            <label class="swatch-custom" title="自定义颜色">
+              <input id="exportBackground" type="color" value="#ffffff" aria-label="自定义背景颜色">
+              <span>自定义</span>
+            </label>
+          </div>
+        </div>
+
+        <details class="advanced-layout">
+          <summary>细节排版参数</summary>
+          <div class="advanced-layout__body">
+            <div class="control-block">
+              <span class="control-label">段落分页</span>
+              <div class="seg-row" id="paragraphModeControl">
+                <button class="seg-btn is-active" data-paragraph-mode="newline" type="button">自动连续</button>
+                <button class="seg-btn" data-paragraph-mode="page" type="button">一段一页</button>
+              </div>
+              <p class="control-hint" id="paragraphModeStatus">段落之间留白，能放下时整段不拆页。</p>
+            </div>
+
+            <div class="control-block">
+              <span class="control-label">标题显示</span>
+              <div class="seg-row" id="titleModeControl">
+                <button class="seg-btn" data-title-mode="first" type="button">仅首页</button>
+                <button class="seg-btn is-active" data-title-mode="every" type="button">每页显示</button>
+              </div>
+              <p class="control-hint" id="titleModeStatus">每页顶部显示篇名与作者。</p>
+            </div>
+
+            <label class="slider-field">
+              <span>字号 <output class="tabular" id="fontSizeOutput">54 px</output></span>
+              <input id="fontSize" type="range" min="28" max="96" step="2" value="54">
+            </label>
+
+            <label class="slider-field">
+              <span>行距 <output class="tabular" id="lineHeightOutput">1.82</output></span>
+              <input id="lineHeight" type="range" min="1.35" max="2.2" step="0.05" value="1.82">
+            </label>
+
+            <label class="slider-field">
+              <span>页边距 <output class="tabular" id="marginOutput">7.5%</output></span>
+              <input id="marginRatio" type="range" min="4" max="14" step="0.5" value="7.5">
+            </label>
+          </div>
+        </details>
+      </section>
     </aside>
   </main>
 
-  <nav class="bottom-nav" aria-label="工作台步骤" id="bottomNav"><button class="task-tab active" data-view="library" type="button">课文</button><button class="task-tab" data-view="edit" type="button">留白</button><button class="task-tab" data-view="layout" type="button">版式</button><button class="task-tab" data-view="export" type="button">导出</button></nav>
+  <dialog id="libraryDialog" class="sheet-dialog library-dialog" aria-labelledby="libraryDialogTitle">
+    <div class="sheet-head">
+      <div>
+        <p class="sheet-eyebrow">内容工作台</p>
+        <h2 id="libraryDialogTitle">选择或管理课文</h2>
+      </div>
+      <button class="sheet-close" data-close-library type="button" aria-label="关闭内容库">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+      </button>
+    </div>
 
-  <dialog id="exportDialog" class="export-dialog" aria-labelledby="exportDialogTitle">
-    <form method="dialog"><button class="dialog-close" type="submit" value="cancel" aria-label="关闭导出对话框">×</button></form>
-    <p class="eyebrow">输出</p><h2 id="exportDialogTitle">生成课堂资料</h2><p id="exportSummary">—</p>
-    <div class="dialog-actions"><button class="button quiet" id="openCopy" type="button">直接复制</button><button class="button quiet" id="downloadCurrent" type="button">当前 PNG</button><button class="button primary" id="downloadAll" type="button">全部 PNG</button></div>
-    <p class="dialog-hint">直接复制默认使用下划线留白；多页 PNG 会分别下载。</p>
+    <div class="inline-banner" id="libraryBanner" hidden role="alert"></div>
+
+    <div id="libraryBrowsePane" class="library-browse">
+      <div class="search-bar">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true">
+          <circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>
+        </svg>
+        <input id="searchWorks" type="search" placeholder="搜索篇名、作者或朝代（↑↓ 选择，Enter 打开）" autocomplete="off">
+        <span class="search-count tabular" id="libraryResultCount">0 篇</span>
+      </div>
+
+      <div class="filter-toolbar">
+        <div class="stage-pills" id="stageFilterBar" role="group" aria-label="按学段筛选">
+          <button class="seg-btn is-active" data-stage="all" type="button">全部</button>
+          <button class="seg-btn" data-stage="初中" type="button">初中</button>
+          <button class="seg-btn" data-stage="高中" type="button">高中</button>
+          <button class="seg-btn" data-stage="自建" type="button">自建</button>
+        </div>
+        <select id="dynastyFilter" aria-label="按朝代筛选"><option value="all">全部朝代</option></select>
+      </div>
+
+      <div class="library-list" id="libraryList" role="listbox" aria-label="课文列表"></div>
+
+      <div class="sheet-footer">
+        <div class="sheet-footer__group">
+          <button class="pill-btn pill-btn--primary" id="newCustomWorkBtn" type="button">新建篇目</button>
+          <button class="pill-btn pill-btn--quiet" id="editCurrentWorkBtn" type="button">编辑当前篇</button>
+        </div>
+        <div class="sheet-footer__group">
+          <button class="pill-btn pill-btn--quiet" id="importLibraryBtn" type="button">导入 JSON</button>
+          <button class="pill-btn pill-btn--quiet" id="exportLibraryBtn" type="button">导出 JSON</button>
+          <input id="libraryFile" type="file" accept="application/json" hidden>
+        </div>
+      </div>
+    </div>
+
+    <form id="editWorkForm" class="library-edit" hidden>
+      <div class="library-edit__top">
+        <button class="quiet-chip" id="backToBrowseBtn" type="button">← 返回列表</button>
+        <h3 id="editWorkHeading">编辑当前篇目</h3>
+      </div>
+      <div class="form-grid">
+        <label>篇名<input name="title" required placeholder="例如：岳阳楼记"></label>
+        <label>作者<input name="author" placeholder="例如：范仲淹"></label>
+        <label>朝代<input name="dynasty" placeholder="例如：北宋"></label>
+        <label>学段<input name="stage" placeholder="初中 / 高中 / 自建"></label>
+      </div>
+      <label class="field-stack">
+        <span>正文</span>
+        <textarea name="text" required rows="10" placeholder="粘贴或输入古诗文正文，空行分段"></textarea>
+      </label>
+      <label class="field-stack">
+        <span>词类锚点 <small>每行“词语 | 实词 / 虚词”</small></span>
+        <textarea name="anchors" rows="4" placeholder="例如：&#10;而 | 虚词&#10;学 | 实词"></textarea>
+      </label>
+      <div class="sheet-footer">
+        <button class="pill-btn pill-btn--danger" id="deleteWorkBtn" type="button">删除这篇</button>
+        <div class="sheet-footer__group">
+          <button class="pill-btn pill-btn--quiet" data-close-library type="button">取消</button>
+          <button class="pill-btn pill-btn--primary" type="submit">保存到本机</button>
+        </div>
+      </div>
+    </form>
   </dialog>
 
-  <dialog id="copyDialog" class="export-dialog edit-dialog" aria-labelledby="copyDialogTitle">
-    <div class="dialog-title"><div><p class="eyebrow">直接复制</p><h2 id="copyDialogTitle">挖空文本</h2></div><button class="dialog-close" id="closeCopy" type="button" aria-label="关闭直接复制">×</button></div>
-    <p class="dialog-hint">复制内容默认使用下划线留白，可直接粘贴到教案或文档中。</p>
-    <label>复制预览<textarea id="copyTextPreview" rows="13" readonly></textarea></label>
-    <div class="dialog-actions"><button class="button primary" id="copyText" type="button">一键复制</button></div>
+  <dialog id="exportDialog" class="sheet-dialog export-dialog" aria-labelledby="exportDialogTitle">
+    <div class="sheet-head">
+      <div>
+        <p class="sheet-eyebrow">导出课堂资料</p>
+        <h2 id="exportDialogTitle">复制文本或保存 PNG</h2>
+      </div>
+      <button class="sheet-close" id="closeExportBtn" type="button" aria-label="关闭导出面板">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+      </button>
+    </div>
+    <p class="export-summary tabular" id="exportSummary">—</p>
+    <div class="export-actions">
+      <button class="pill-btn pill-btn--primary" id="downloadAllBtn" type="button">下载全部 PNG</button>
+      <button class="pill-btn pill-btn--quiet" id="downloadCurrentBtn" type="button">仅下载第 1 页</button>
+      <button class="pill-btn pill-btn--quiet" id="copyTextBtn" type="button">一键复制纯文本</button>
+    </div>
+    <label class="field-stack">
+      <span>下划线文本预览（可直接粘贴到教案）</span>
+      <textarea id="copyTextPreview" rows="9" readonly></textarea>
+    </label>
   </dialog>
 
-  <dialog id="previewDialog" class="preview-dialog" aria-labelledby="previewDialogTitle">
-    <div class="dialog-title"><div><p class="eyebrow">全局预览</p><h2 id="previewDialogTitle">导出图片放大查看</h2></div><button class="dialog-close" id="closePreview" type="button" aria-label="关闭图片预览">×</button></div>
+  <dialog id="previewDialog" class="sheet-dialog preview-dialog" aria-labelledby="previewDialogTitle">
+    <div class="sheet-head">
+      <div>
+        <p class="sheet-eyebrow">成品放大检查</p>
+        <h2 id="previewDialogTitle">全部页面</h2>
+      </div>
+      <button class="sheet-close" id="closePreviewBtn" type="button" aria-label="关闭放大预览">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+      </button>
+    </div>
     <div class="preview-dialog-pages" id="previewDialogPages"></div>
   </dialog>
 
-  <dialog id="contentDialog" class="content-dialog" aria-labelledby="contentDialogTitle">
-    <div class="dialog-title"><div><p class="eyebrow">内容库 · 二级工作面</p><h2 id="contentDialogTitle">内容工作台</h2></div><button class="dialog-close" id="closeContentWorkbench" type="button" aria-label="关闭内容工作台">×</button></div>
-    <p class="dialog-hint">在这里新建、导入或备份篇目；只有选定篇目后才进入默写编辑台。正文只保存在当前浏览器。</p>
-    <div class="content-actions"><button class="button primary" id="newCustomWork" type="button">新建自定义篇目</button><button class="button quiet" id="importLibrary" type="button">导入内容库 JSON</button><button class="button quiet" id="exportLibrary" type="button">导出当前内容库</button></div>
-  </dialog>
-
-  <dialog id="editDialog" class="edit-dialog" aria-labelledby="editDialogTitle">
-    <form id="editForm"><div class="dialog-title"><div><p class="eyebrow">LOCAL CONTENT</p><h2 id="editDialogTitle">编辑本地课文</h2></div><button class="dialog-close" id="closeEdit" type="button" aria-label="关闭编辑">×</button></div>
-      <div class="form-grid"><label>篇名<input name="title" required></label><label>作者<input name="author"></label><label>朝代<input name="dynasty"></label><label>学段<input name="stage"></label></div>
-      <label>正文<textarea name="text" required rows="12"></textarea></label>
-      <label>词类锚点 <small>每行“词语 | 实词 / 虚词”；从主库选入的原文保留精确位置锚点。</small><textarea name="anchors" rows="5"></textarea></label>
-      <div class="dialog-actions"><button class="button danger" id="deleteWork" type="button">删除当前篇</button><button class="button quiet" id="newWork" type="button">清空为新篇目</button><button class="button primary" type="submit">保存到此浏览器</button></div>
-    </form>
-  </dialog>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
-  <script type="module" src="./app.js?v=20260813-paragraph-layout"></script>
+  <script type="module" src="./app.js?v=20261213-online"></script>
 </body>
 </html>

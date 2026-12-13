@@ -1,99 +1,935 @@
-import { DEFAULT_LIBRARY } from './content-library.js';
-import { blankedPlainText, createTokens, isBlankable, isPunctuation, safeFilename, toggleRange } from './cloze-engine.js?v=20260813-desktop-tool';
-import { drawPage, paginateTokens, ratioSpec } from './export-engine.js?v=20260813-paragraph-layout';
+import { blankedPlainText, isBlankable, isPunctuation, toggleRange } from './cloze-engine.js';
 import { applyAll, applyInterval, applyMiddle, applyRandom, applySentenceEdges, applyWordType } from './strategy-engine.js';
-
-const STORE_KEY = 'lnk-lumen-classroom-cloze-library-v2';
-const SETTINGS_KEY = 'lnk-lumen-classroom-cloze-settings-v3';
-const ui = Object.fromEntries(['libraryStatus','libraryList','libraryResult','searchWorks','stageFilter','dynastyFilter','selectionTitle','selectionMeta','selectionAuthor','selectionExcerpt','selectionBlankable','startEditing','workTitle','workAuthor','workMeta','workBlankCount','blankCount','totalCount','blankPercent','textEditor','strategyControl','advancedSettings','undoButton','customRatio','fontSize','fontSizeOutput','lineHeight','lineHeightOutput','marginRatio','marginOutput','fontFamily','fontStatus','fontFile','exportBackground','pageEstimate','pageBadge','pagePreviewList','exportDialog','exportSummary','copyDialog','copyTextPreview','previewDialog','previewDialogPages','contentDialog','editDialog','editForm','libraryFile','toast','soundToggle','taskNav','bottomNav','paragraphModeControl','paragraphModeStatus','titleModeControl','titleModeStatus'].map((id) => [id, document.getElementById(id)]));
-const read = (key, fallback) => { try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch { return fallback; } };
-const savedSettings = read(SETTINGS_KEY, {}); const savedLibrary = read(STORE_KEY, null);
+import { clearGlyphMeasureCache } from './export-engine.js';
+import { COLOR_MODE_KEY, createStore } from './state-store.js';
+import { createPreviewController, ensureWenkaiFont, isWenkaiLoaded } from './preview-renderer.js';
+import { createLibrarySheet } from './library-sheet.js';
 
 class FeedbackSound {
-    constructor(muted = false) { this.context = null; this.muted = muted; }
-    ready() { if (this.muted || !(window.AudioContext || window.webkitAudioContext)) return null; this.context ??= new (window.AudioContext || window.webkitAudioContext)(); if (this.context.state === 'suspended') this.context.resume(); return this.context; }
-    tone(from, to, seconds, type = 'sine', volume = .045, delay = 0) { const context = this.ready(); if (!context) return; const now = context.currentTime + delay; const oscillator = context.createOscillator(); const gain = context.createGain(); oscillator.type = type; oscillator.frequency.setValueAtTime(from,now); oscillator.frequency.exponentialRampToValueAtTime(to,now + seconds); gain.gain.setValueAtTime(volume,now); gain.gain.exponentialRampToValueAtTime(.001,now + seconds); oscillator.connect(gain); gain.connect(context.destination); oscillator.start(now); oscillator.stop(now + seconds); }
-    tick() { this.tone(140,76,.045,'sine',.045); }
-    apply() { this.tone(430,580,.07,'sine',.042); this.tone(610,700,.09,'sine',.034,.065); }
-    back() { this.tone(150,96,.07,'sine',.05); }
-    error() { this.tone(145,82,.13,'triangle',.06); }
+    constructor(muted = false) {
+        this.context = null;
+        this.muted = muted;
+    }
+    ready() {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (this.muted || !AudioCtx) return null;
+        this.context ??= new AudioCtx();
+        if (this.context.state === 'suspended') this.context.resume();
+        return this.context;
+    }
+    tone(from, to, seconds, type = 'sine', volume = 0.04, delay = 0) {
+        const context = this.ready();
+        if (!context) return;
+        const now = context.currentTime + delay;
+        const osc = context.createOscillator();
+        const gain = context.createGain();
+        osc.type = type;
+        osc.frequency.setValueAtTime(from, now);
+        osc.frequency.exponentialRampToValueAtTime(to, now + seconds);
+        gain.gain.setValueAtTime(volume, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + seconds);
+        osc.connect(gain);
+        gain.connect(context.destination);
+        osc.start(now);
+        osc.stop(now + seconds);
+    }
+    tick() { this.tone(140, 76, 0.04, 'sine', 0.04); }
+    apply() { this.tone(430, 580, 0.065, 'sine', 0.038); this.tone(610, 700, 0.085, 'sine', 0.03, 0.06); }
+    back() { this.tone(150, 96, 0.065, 'sine', 0.042); }
+    error() { this.tone(145, 82, 0.12, 'triangle', 0.05); }
 }
 
-const state = {
-    works: Array.isArray(savedLibrary) && savedLibrary.length ? savedLibrary : structuredClone(DEFAULT_LIBRARY), hasLocalLibrary: Array.isArray(savedLibrary) && savedLibrary.length > 0,
-    selectedId: savedSettings.selectedId, search:'', stageFilter:savedSettings.stageFilter || 'all', dynastyFilter:savedSettings.dynastyFilter || 'all', tokens:[], history:[], drag:null, pages:[], ratio:savedSettings.ratio || '16:9', blankStyle:savedSettings.blankStyle || 'box',
-    fontSize:Number(savedSettings.fontSize) || 54, lineHeight:Number(savedSettings.lineHeight) || 1.82, marginRatio:Number(savedSettings.marginRatio) || 7.5, background:savedSettings.background || '#f4f0e6', paragraphMode:savedSettings.paragraphMode === 'page' ? 'page' : 'newline', titleMode:savedSettings.titleMode === 'first' ? 'first' : 'every',
-    strategy:savedSettings.strategy || 'reset', strategyConfig:{ interval:{gap:1,length:1}, random:{ratio:.3,distribution:'even'}, wordType:{type:'content',keepRatio:.2}, sentence:{mode:'start',count:2} }, fontChoice:savedSettings.fontChoice || 'serif', customFontName:null, draft:null, previewPage:0
-};
-if (!state.works.some((work) => work.id === state.selectedId)) state.selectedId = state.works[0]?.id;
-const sound = new FeedbackSound(Boolean(savedSettings.muted));
-const views = ['library','edit','layout','export'];
-let activeView = savedSettings.activeView && views.includes(savedSettings.activeView) ? savedSettings.activeView : 'library';
-const selectedWork = () => state.works.find((work) => work.id === state.selectedId) || state.works[0];
-const esc = (value) => String(value ?? '').replace(/[&<>'"]/g, (character) => ({ '&':'&amp;','<':'&lt;','>':'&gt;',"'":'&#039;','"':'&quot;' })[character]);
-const exportTheme = () => ({ background:state.background,ink:'#292824',muted:'#6d695f',rule:'#aaa496' });
-const FONT_STACKS = { serif:'"Noto Serif SC", "Songti SC", STSong, "SimSun", serif', wenkai:'"LXGW WenKai", "Noto Serif SC", "Songti SC", STSong, serif', 'system-serif':'"Songti SC", STSong, "SimSun", serif', 'system-sans':'ui-sans-serif, system-ui, "PingFang SC", "Microsoft YaHei", sans-serif' };
-const exportFontFamily = () => state.fontChoice === 'custom' && state.customFontName ? `"${state.customFontName}", ${FONT_STACKS.serif}` : FONT_STACKS[state.fontChoice] || FONT_STACKS.serif;
-function persistSettings() { localStorage.setItem(SETTINGS_KEY,JSON.stringify({ selectedId:state.selectedId,ratio:state.ratio,blankStyle:state.blankStyle,fontSize:state.fontSize,lineHeight:state.lineHeight,marginRatio:state.marginRatio,background:state.background,paragraphMode:state.paragraphMode,titleMode:state.titleMode,strategy:state.strategy,stageFilter:state.stageFilter,dynastyFilter:state.dynastyFilter,fontChoice:state.fontChoice,muted:sound.muted,activeView })); }
-function persistLibrary() { state.hasLocalLibrary = true; localStorage.setItem(STORE_KEY,JSON.stringify(state.works)); persistSettings(); ui.libraryStatus.textContent = '本地编辑已保存到此浏览器'; }
-let toastOperation = 0;
-function toast(message) { const operation = ++toastOperation; ui.toast.textContent = message; ui.toast.classList.add('show'); const animation = ui.toast.animate([{opacity:0,transform:'translate(-50%,150%)'},{opacity:1,transform:'translate(-50%,0)',offset:.1},{opacity:1,transform:'translate(-50%,0)',offset:.82},{opacity:0,transform:'translate(-50%,150%)'}],{duration:2300,easing:'cubic-bezier(.25,1,.5,1)'}); animation.finished.catch(() => {}).then(() => { if (operation === toastOperation) ui.toast.classList.remove('show'); }); }
-function resetTokens() { const work = selectedWork(); state.tokens = createTokens(work.text,work.anchors); state.history = []; state.strategy = 'reset'; }
-function pushHistory() { state.history.push(state.tokens.map((token) => token.blank)); if (state.history.length > 80) state.history.shift(); }
-function undo() { const previous = state.history.pop(); if (!previous) return; state.tokens = state.tokens.map((token,index) => ({...token,blank:previous[index]})); sound.back(); renderAll(); }
-function renderFilters() { const dynasties=[...new Set(state.works.map((work) => work.dynasty).filter(Boolean))].sort((left,right) => left.localeCompare(right,'zh-CN')); if (!dynasties.includes(state.dynastyFilter)) state.dynastyFilter='all'; ui.stageFilter.value=state.stageFilter; ui.dynastyFilter.replaceChildren(...['all',...dynasties].map((dynasty) => { const option=document.createElement('option'); option.value=dynasty; option.textContent=dynasty==='all'?'全部朝代':dynasty; return option; })); ui.dynastyFilter.value=state.dynastyFilter; }
-function renderLibrary() { const query = state.search.trim().toLocaleLowerCase('zh-CN'); const works = state.works.filter((work) => { const text=[work.title,work.author,work.dynasty,work.stage].join(' ').toLocaleLowerCase('zh-CN'); return text.includes(query) && (state.stageFilter==='all' || work.stage===state.stageFilter) && (state.dynastyFilter==='all' || work.dynasty===state.dynastyFilter); }); ui.libraryResult.textContent=`${works.length} 篇符合当前条件`; ui.libraryList.replaceChildren(...works.map((work) => { const button = document.createElement('button'); button.type='button'; button.className='work-choice'; button.dataset.id=work.id; button.setAttribute('aria-current',String(work.id === state.selectedId)); button.innerHTML=`<strong>${esc(work.title)}</strong><span>${esc(work.author || '未署名')} · ${esc(work.stage || '自建内容')}</span>`; return button; })); if (!works.length) ui.libraryList.innerHTML='<p class="preview-note">没有找到篇目。请调整筛选条件，或新建自定义篇目。</p>'; }
-function renderText() { const fragment = document.createDocumentFragment(); for (const token of state.tokens) { const span = document.createElement('span'); span.dataset.index=token.index; if (token.character === '\n') { span.className='char-node type-newline'; } else if (isPunctuation(token)) { span.className='char-node type-punctuation'; span.textContent=token.character; span.setAttribute('aria-label',`${token.character}，标点符号`); } else { span.className=`char-node type-char ${token.blank ? 'status-hidden' : 'status-visible'}`; span.textContent=token.character; span.setAttribute('aria-label',`${token.character}${token.blank ? '，已留白' : '，未留白'}`); } fragment.append(span); } ui.textEditor.replaceChildren(fragment); const count=state.tokens.filter((token) => token.blank).length; const total=state.tokens.filter(isBlankable).length; ui.workBlankCount.textContent=count; ui.blankCount.textContent=count; ui.totalCount.textContent=total; ui.blankPercent.textContent=`${total ? Math.round(count / total * 100) : 0}%`; ui.undoButton.disabled=!state.history.length; }
-function calculatePages() { const spec=ratioSpec(state.ratio); return paginateTokens(state.tokens,{spec,fontSize:state.fontSize,lineHeight:state.lineHeight,margin:Math.min(spec.width,spec.height)*state.marginRatio/100,paragraphMode:state.paragraphMode,titleMode:state.titleMode}); }
-function drawPreviewCanvas(canvas, page, index, scale = .5) { const work=selectedWork(); drawPage(canvas,page,{scale,pageNumber:index+1,pageCount:state.pages.length,title:work.title,meta:[work.author,work.dynasty].filter(Boolean).join(' · '),fontFamily:exportFontFamily(),fontSize:calculatePages().fontSize,blankStyle:state.blankStyle,titleMode:state.titleMode,theme:exportTheme()}); }
-function renderPreview() { const layout=calculatePages(); state.pages=layout.pages; ui.pageEstimate.textContent=`${layout.pages.length} 张 PNG · ${layout.spec.width} × ${layout.spec.height} · 字号 ${state.fontSize}px`; ui.pageBadge.textContent=`${layout.pages.length} 张`; ui.pagePreviewList.replaceChildren(...layout.pages.map((page,index) => { const button=document.createElement('button'); button.type='button'; button.className='page-thumb preview-open'; button.dataset.pageIndex=String(index); button.setAttribute('aria-label',`放大查看图片 ${index+1}`); const canvas=document.createElement('canvas'); drawPreviewCanvas(canvas,page,index); const caption=document.createElement('span'); caption.className='page-caption'; caption.textContent=`图片 ${index+1} / ${layout.pages.length}`; button.append(canvas,caption); return button; })); }
-function renderPreviewDialog() { ui.previewDialogPages.replaceChildren(...state.pages.map((page,index) => { const figure=document.createElement('figure'); figure.className='preview-large-page'; const canvas=document.createElement('canvas'); drawPreviewCanvas(canvas,page,index,.9); const caption=document.createElement('figcaption'); caption.textContent=`图片 ${index+1} / ${state.pages.length}`; figure.append(canvas,caption); return figure; })); }
-function renderExportControls() { ui.fontSize.value=state.fontSize; ui.fontSizeOutput.textContent=`${state.fontSize} px`; ui.lineHeight.value=state.lineHeight; ui.lineHeightOutput.textContent=state.lineHeight.toFixed(2); ui.marginRatio.value=state.marginRatio; ui.marginOutput.textContent=`${state.marginRatio}%`; ui.exportBackground.value=state.background; ui.customRatio.value=/^\d+(?:\.\d+)?:\d+(?:\.\d+)?$/u.test(state.ratio) && !['16:9','4:3'].includes(state.ratio) ? state.ratio : ''; ui.fontFamily.value=state.fontChoice; ui.fontStatus.textContent=state.fontChoice==='custom' ? (state.customFontName ? `正在使用“${state.customFontName}”；刷新页面后需重新导入。` : '上次导入的字体仅本次页面有效；请重新选择字体文件。') : state.fontChoice==='wenkai' ? '内置霞鹜文楷（SIL OFL 1.1），适合课堂默写与批注。' : '使用内置或系统字体；导出会沿用当前选择。'; ui.paragraphModeStatus.textContent=state.paragraphMode==='page' ? '每段从新页开始；超长单段会在自身后续页继续。' : '段落之间留出空白；能放下时不会拆开。'; ui.titleModeStatus.textContent=state.titleMode==='first' ? '篇名与作者只显示在第一页，后续页面从正文开始。' : '每页显示篇名与作者信息。'; document.querySelectorAll('#ratioControl [data-ratio]').forEach((button) => button.classList.toggle('selected',button.dataset.ratio===state.ratio)); document.querySelectorAll('#blankStyleControl [data-style]').forEach((button) => button.classList.toggle('selected',button.dataset.style===state.blankStyle)); document.querySelectorAll('#paragraphModeControl [data-paragraph-mode]').forEach((button) => button.classList.toggle('selected',button.dataset.paragraphMode===state.paragraphMode)); document.querySelectorAll('#titleModeControl [data-title-mode]').forEach((button) => button.classList.toggle('selected',button.dataset.titleMode===state.titleMode)); }
-function stepper(label,key,value,min = 1) { return `<div class="stepper-item"><span>${label}</span><div class="stepper-control"><button type="button" data-step="${key}" data-dir="-1" aria-label="减少${label}">−</button><strong>${value}</strong><button type="button" data-step="${key}" data-dir="1" aria-label="增加${label}">+</button></div></div>`; }
-function renderAdvancedSettings() { const config=state.strategyConfig; let content=''; if (state.strategy==='interval') content=`<div class="config-center"><p>格子隐藏配置</p>${stepper('每隔几个字隐藏','interval.gap',config.interval.gap)}${stepper('连续隐藏字数','interval.length',config.interval.length)}<button class="button primary apply-strategy" type="button">应用格子隐藏</button></div>`; if (state.strategy==='random') content=`<div class="config-center"><p>随机比例隐藏配置</p><label class="slider-box"><span>隐藏比例 <output>${Math.round(config.random.ratio*100)}%</output></span><input id="strategyRatio" type="range" min="10" max="90" step="5" value="${Math.round(config.random.ratio*100)}"></label><div class="segment-control" id="distributionControl"><button type="button" data-distribution="even" class="${config.random.distribution==='even'?'active':''}">均匀分布</button><button type="button" data-distribution="random" class="${config.random.distribution==='random'?'active':''}">随机分布</button></div><button class="button primary apply-strategy" type="button">应用随机比例</button></div>`; if (state.strategy==='word-type') content=`<div class="config-center"><p>按词性隐藏配置</p><div class="segment-control" id="wordTypeControl"><button type="button" data-word-type="content" class="${config.wordType.type==='content'?'active':''}">隐藏实词</button><button type="button" data-word-type="function" class="${config.wordType.type==='function'?'active':''}">隐藏虚词</button></div><label class="slider-box"><span>保留显示比率 <output>${Math.round(config.wordType.keepRatio*100)}%</output></span><input id="keepRatio" type="range" min="0" max="100" step="10" value="${Math.round(config.wordType.keepRatio*100)}"></label><button class="button primary apply-strategy" type="button">应用词性隐藏</button></div>`; if (state.strategy==='sentence') content=`<div class="config-center"><p>按句子隐藏配置</p><div class="segment-control" id="sentenceModeControl"><button type="button" data-sentence-mode="start" class="${config.sentence.mode==='start'?'active':''}">隐藏句前字</button><button type="button" data-sentence-mode="end" class="${config.sentence.mode==='end'?'active':''}">隐藏句后字</button></div>${stepper('每句隐藏字数','sentence.count',config.sentence.count)}<button class="button primary apply-strategy" type="button">应用句子隐藏</button></div>`; ui.advancedSettings.innerHTML=content; ui.advancedSettings.classList.toggle('active',Boolean(content)); }
-function renderStrategies() { document.querySelectorAll('#strategyControl [data-strategy]').forEach((button) => button.classList.toggle('active',button.dataset.strategy===state.strategy)); renderAdvancedSettings(); }
-function renderHeader() { const work=selectedWork(); ui.workTitle.textContent=work.title; ui.workAuthor.textContent=work.author || '未署名'; ui.workMeta.textContent=[work.stage,work.dynasty].filter(Boolean).join(' · ') || '自建内容'; }
-function renderSelection() { const work=selectedWork(); const blankable=createTokens(work.text,work.anchors).filter(isBlankable).length; const compactText=String(work.text || '').replace(/\s+/gu,'').slice(0,120); ui.selectionTitle.textContent=work.title; ui.selectionAuthor.textContent=work.author || '未署名'; ui.selectionMeta.textContent=[work.stage,work.dynasty].filter(Boolean).join(' · ') || '自建内容'; ui.selectionBlankable.textContent=`${blankable} 字可挖空`; ui.selectionExcerpt.textContent=compactText ? `${compactText}${compactText.length < String(work.text || '').replace(/\s+/gu,'').length ? '…' : ''}` : '该课文暂未填写正文。'; }
-function renderSoundToggle() { const muted=sound.muted; ui.soundToggle.setAttribute('aria-pressed',String(muted)); ui.soundToggle.setAttribute('aria-label',muted?'开启交互音效':'关闭交互音效'); ui.soundToggle.innerHTML=`<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10v4h4l5 4V6L8 10H4Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>${muted?'<path d="m16 9 4 6m0-6-4 6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>':'<path d="M16 9.3a4 4 0 0 1 0 5.4M18.5 7a7.2 7.2 0 0 1 0 10" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>'}</svg>`; }
-function renderView() { if (!views.includes(activeView)) activeView='library'; document.documentElement.dataset.workspace=activeView; document.querySelectorAll('.task-view').forEach((element) => { const allowed=element.dataset.view.split(/\s+/u); element.hidden=!allowed.includes(activeView); }); document.querySelectorAll('.task-tab').forEach((button) => { const selected=button.dataset.view===activeView; button.classList.toggle('active',selected); button.setAttribute('aria-current',selected?'page':'false'); }); }
-function selectView(view) { if (!views.includes(view) || view===activeView) return; const update=() => { activeView=view; persistSettings(); renderView(); sound.tick(); }; if (!document.startViewTransition || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return update(); try { const transition=document.startViewTransition(update); transition.finished.catch(() => {}); } catch { update(); } }
-function renderAll() { renderFilters(); renderLibrary(); renderSelection(); renderHeader(); renderText(); renderStrategies(); renderExportControls(); renderSoundToggle(); renderPreview(); renderView(); }
-function applyCurrentStrategy() { pushHistory(); if (state.strategy==='interval') state.tokens=applyInterval(state.tokens,state.strategyConfig.interval); if (state.strategy==='random') state.tokens=applyRandom(state.tokens,state.strategyConfig.random); if (state.strategy==='word-type') state.tokens=applyWordType(state.tokens,state.strategyConfig.wordType); if (state.strategy==='sentence') state.tokens=applySentenceEdges(state.tokens,state.strategyConfig.sentence); if (state.strategy==='middle') state.tokens=applyMiddle(state.tokens); if (state.strategy==='all') state.tokens=applyAll(state.tokens); if (state.strategy==='reset') state.tokens=state.tokens.map((token) => ({...token,blank:false})); sound.apply(); renderAll(); }
-function selectStrategy(strategy) { state.strategy=strategy; sound.tick(); if (['reset','middle','all'].includes(strategy)) applyCurrentStrategy(); else { renderStrategies(); toast('调整参数后，点击“应用”更新配置预览'); } }
-function selectWork(id) { if (!state.works.some((work) => work.id===id)) return; state.selectedId=id; resetTokens(); persistSettings(); sound.tick(); renderAll(); }
-function indexAt(event) { const target=document.elementFromPoint(event.clientX,event.clientY)?.closest?.('.char-node[data-index]'); return target ? Number(target.dataset.index) : null; }
-function alterRange(start,end,force) { state.tokens=toggleRange(state.tokens,start,end,force); renderText(); renderPreview(); }
-function changeStep(key,direction) { const [family,property]=key.split('.'); const next=Math.max(1,state.strategyConfig[family][property]+Number(direction)); state.strategyConfig[family][property]=next; sound.tick(); renderAdvancedSettings(); }
-function currentExportOptions(index) { const layout=calculatePages(); const work=selectedWork(); return {scale:2,pageNumber:index+1,pageCount:layout.pages.length,title:work.title,meta:[work.author,work.dynasty].filter(Boolean).join(' · '),fontFamily:exportFontFamily(),fontSize:layout.fontSize,blankStyle:state.blankStyle,titleMode:state.titleMode,theme:exportTheme()}; }
-function release(url) { requestAnimationFrame(() => requestAnimationFrame(() => URL.revokeObjectURL(url))); }
-function downloadPage(index) { const page=state.pages[index]; if (!page) return Promise.resolve(false); const canvas=document.createElement('canvas'); drawPage(canvas,page,currentExportOptions(index)); return new Promise((resolve) => canvas.toBlob((blob) => { if (!blob) { sound.error(); toast('图片生成失败，请重试'); resolve(false); return; } const link=document.createElement('a'); const url=URL.createObjectURL(blob); link.href=url; link.download=`${safeFilename(selectedWork().title)}-挖空-${index+1}of${state.pages.length}.png`; link.click(); release(url); resolve(true); },'image/png')); }
-async function downloadAll() { const button=document.getElementById('downloadAll'); if (button.disabled) return; button.disabled=true; for (let index=0;index<state.pages.length;index+=1) await downloadPage(index); button.disabled=false; ui.exportDialog.close(); sound.apply(); toast(`已开始下载 ${state.pages.length} 张 PNG`); }
-function copyPayload() { const work=selectedWork(); const meta=[work.author,work.dynasty].filter(Boolean).join(' · '); return [work.title,meta,blankedPlainText(state.tokens,'underline')].filter(Boolean).join('\n\n'); }
-async function copyWorksheet() { const text=ui.copyTextPreview.value; try { await navigator.clipboard.writeText(text); } catch { ui.copyTextPreview.focus(); ui.copyTextPreview.select(); if (!document.execCommand('copy')) { sound.error(); toast('未能复制，请手动选择文本'); return; } } sound.apply(); closeDialog(ui.copyDialog); toast('已复制下划线挖空文本'); }
-function anchorsText(anchors=[]) { return anchors.map((anchor) => `${anchor.term} | ${anchor.type==='function'?'虚词':'实词'}`).join('\n'); }
-function parseAnchors(value) { return String(value ?? '').split('\n').map((line) => line.split('|').map((part) => part.trim())).filter(([term,type]) => term && type).map(([term,type]) => ({term,type:/虚词|function/i.test(type)?'function':'content'})); }
-function fillEditor(work=selectedWork()) { const fields=ui.editForm.elements; fields.title.value=work?.title??''; fields.author.value=work?.author??''; fields.dynasty.value=work?.dynasty??''; fields.stage.value=work?.stage??''; fields.text.value=work?.text??''; fields.anchors.value=anchorsText(work?.anchors); ui.editDialog.querySelector('h2').textContent=state.draft?'新建自定义篇目':'编辑本地课文'; }
-function openDialog(dialog,opener) { dialog._opener=opener; if (!dialog.open) dialog.showModal(); } function closeDialog(dialog) { if (!dialog.open) return; const opener=dialog._opener; dialog.close(); if (dialog===ui.editDialog) state.draft=null; if (opener?.isConnected) opener.focus(); }
-function customDraft() { return {id:`custom-${Date.now()}`,title:'未命名课文',author:'',dynasty:'',stage:'自建',text:'请在这里粘贴课文原文。',anchors:[]}; }
-function startCustomWork(opener, reset = true) { state.draft=reset?customDraft():state.draft; fillEditor(state.draft); sound.tick(); if (!ui.editDialog.open) openDialog(ui.editDialog,opener); }
-async function importFont(file) { if (!file) return; try { const fontName=`TeacherFont-${Date.now()}`; const font=new FontFace(fontName,await file.arrayBuffer()); await font.load(); document.fonts.add(font); state.customFontName=fontName; state.fontChoice='custom'; persistSettings(); renderExportControls(); renderPreview(); sound.apply(); toast(`已临时载入 ${file.name}`); } catch { sound.error(); toast('未能载入该字体文件'); } }
-function importLibrary(file) { const reader=new FileReader(); reader.onload=() => { try { const payload=JSON.parse(reader.result); const candidate=Array.isArray(payload)?payload:payload?.works; if (!Array.isArray(candidate)) throw new Error(); state.works=candidate.map((work,index) => ({id:work.id||`custom-${Date.now()}-${index}`,title:work.title,author:work.author||'',dynasty:work.dynasty||'',stage:work.stage||'自建',text:work.text,anchors:Array.isArray(work.anchors)?work.anchors:[]})); state.selectedId=state.works[0].id; resetTokens(); persistLibrary(); sound.apply(); renderAll(); toast(`已导入 ${state.works.length} 篇内容`); } catch { sound.error(); toast('未识别该 JSON 内容库'); } }; reader.readAsText(file,'utf-8'); }
+const byId = (id) => document.getElementById(id);
+const store = createStore();
+const { state, history } = store;
+const sound = new FeedbackSound(state.muted);
 
-ui.searchWorks.addEventListener('input',(event) => { state.search=event.target.value; renderLibrary(); }); ui.stageFilter.addEventListener('change',(event) => { state.stageFilter=event.target.value; persistSettings(); renderLibrary(); }); ui.dynastyFilter.addEventListener('change',(event) => { state.dynastyFilter=event.target.value; persistSettings(); renderLibrary(); }); ui.libraryList.addEventListener('click',(event) => { const button=event.target.closest('.work-choice'); if (button) selectWork(button.dataset.id); });
-ui.startEditing.addEventListener('click',() => selectView('edit'));
-ui.strategyControl.addEventListener('click',(event) => { const button=event.target.closest('[data-strategy]'); if (button) selectStrategy(button.dataset.strategy); });
-ui.advancedSettings.addEventListener('click',(event) => { const step=event.target.closest('[data-step]'); if (step) return changeStep(step.dataset.step,step.dataset.dir); const distribution=event.target.closest('[data-distribution]'); if (distribution) { state.strategyConfig.random.distribution=distribution.dataset.distribution; sound.tick(); return renderAdvancedSettings(); } const type=event.target.closest('[data-word-type]'); if (type) { state.strategyConfig.wordType.type=type.dataset.wordType; sound.tick(); return renderAdvancedSettings(); } const mode=event.target.closest('[data-sentence-mode]'); if (mode) { state.strategyConfig.sentence.mode=mode.dataset.sentenceMode; sound.tick(); return renderAdvancedSettings(); } if (event.target.closest('.apply-strategy')) applyCurrentStrategy(); });
-ui.advancedSettings.addEventListener('input',(event) => { const output=event.target.closest('.slider-box')?.querySelector('output'); if (event.target.id==='strategyRatio') { state.strategyConfig.random.ratio=Number(event.target.value)/100; if (output) output.textContent=`${event.target.value}%`; } if (event.target.id==='keepRatio') { state.strategyConfig.wordType.keepRatio=Number(event.target.value)/100; if (output) output.textContent=`${event.target.value}%`; } });
-ui.undoButton.addEventListener('click',undo);
-ui.textEditor.addEventListener('pointerdown',(event) => { const index=indexAt(event); if (!Number.isInteger(index) || !isBlankable(state.tokens[index]) || event.button>0) return; event.preventDefault(); pushHistory(); const force=!state.tokens[index].blank; alterRange(index,index,force); sound.tick(); state.drag={id:event.pointerId,last:index,force}; ui.textEditor.setPointerCapture(event.pointerId); });
-ui.textEditor.addEventListener('pointermove',(event) => { if (state.drag?.id!==event.pointerId) return; const index=indexAt(event); if (!Number.isInteger(index) || index===state.drag.last) return; alterRange(state.drag.last,index,state.drag.force); sound.tick(); state.drag.last=index; }); ['pointerup','pointercancel','lostpointercapture'].forEach((type) => ui.textEditor.addEventListener(type,(event) => { if (state.drag?.id===event.pointerId) state.drag=null; }));
-['fontSize','lineHeight','marginRatio'].forEach((id) => ui[id].addEventListener('input',(event) => { state[id]=Number(event.target.value); persistSettings(); renderExportControls(); renderPreview(); })); ui.exportBackground.addEventListener('input',(event) => { state.background=event.target.value; persistSettings(); renderPreview(); }); ui.fontFamily.addEventListener('change',(event) => { if (event.target.value==='custom' && !state.customFontName) { event.target.value=state.fontChoice; ui.fontFile.click(); return; } state.fontChoice=event.target.value; persistSettings(); renderExportControls(); renderPreview(); }); document.getElementById('importFont').addEventListener('click',() => ui.fontFile.click()); ui.fontFile.addEventListener('change',(event) => { importFont(event.target.files[0]); event.target.value=''; }); document.getElementById('ratioControl').addEventListener('click',(event) => { const button=event.target.closest('[data-ratio]'); if (!button) return; state.ratio=button.dataset.ratio; sound.tick(); persistSettings(); renderExportControls(); renderPreview(); }); ui.customRatio.addEventListener('change',(event) => { const value=event.target.value.trim().replace(/\s/g,''); if (!value) return; if (!/^\d+(?:\.\d+)?:\d+(?:\.\d+)?$/u.test(value)) return toast('请输入类似 3:2 的比例'); state.ratio=value; persistSettings(); renderExportControls(); renderPreview(); }); document.getElementById('blankStyleControl').addEventListener('click',(event) => { const button=event.target.closest('[data-style]'); if (!button) return; state.blankStyle=button.dataset.style; sound.tick(); persistSettings(); renderAll(); }); ui.paragraphModeControl.addEventListener('click',(event) => { const button=event.target.closest('[data-paragraph-mode]'); if (!button) return; state.paragraphMode=button.dataset.paragraphMode; sound.tick(); persistSettings(); renderExportControls(); renderPreview(); }); ui.titleModeControl.addEventListener('click',(event) => { const button=event.target.closest('[data-title-mode]'); if (!button) return; state.titleMode=button.dataset.titleMode==='first'?'first':'every'; sound.tick(); persistSettings(); renderExportControls(); renderPreview(); });
-ui.pagePreviewList.addEventListener('click',(event) => { const button=event.target.closest('.preview-open'); if (!button) return; renderPreviewDialog(); sound.tick(); openDialog(ui.previewDialog,button); }); document.getElementById('closePreview').addEventListener('click',() => closeDialog(ui.previewDialog)); ui.previewDialog.addEventListener('cancel',(event) => { event.preventDefault(); closeDialog(ui.previewDialog); });
-document.getElementById('exportButton').addEventListener('click',(event) => { state.pages=calculatePages().pages; ui.exportSummary.textContent=`${selectedWork().title} 将以 ${state.fontSize}px 字号导出为 ${state.pages.length} 张 PNG；也可直接复制下划线挖空文本。`; sound.tick(); openDialog(ui.exportDialog,event.currentTarget); }); ui.exportDialog.addEventListener('cancel',(event) => { event.preventDefault(); closeDialog(ui.exportDialog); }); document.getElementById('openCopy').addEventListener('click',(event) => { ui.copyTextPreview.value=copyPayload(); closeDialog(ui.exportDialog); sound.tick(); openDialog(ui.copyDialog,event.currentTarget); }); document.getElementById('closeCopy').addEventListener('click',() => closeDialog(ui.copyDialog)); document.getElementById('copyText').addEventListener('click',copyWorksheet); ui.copyDialog.addEventListener('cancel',(event) => { event.preventDefault(); closeDialog(ui.copyDialog); }); document.getElementById('downloadCurrent').addEventListener('click',() => { downloadPage(0); sound.apply(); toast('PNG 已开始下载'); }); document.getElementById('downloadAll').addEventListener('click',downloadAll);
-document.getElementById('openEdit').addEventListener('click',(event) => { state.draft=null; fillEditor(); sound.tick(); openDialog(ui.editDialog,event.currentTarget); }); document.getElementById('contentWorkbench').addEventListener('click',(event) => { sound.tick(); openDialog(ui.contentDialog,event.currentTarget); }); document.getElementById('closeContentWorkbench').addEventListener('click',() => closeDialog(ui.contentDialog)); ui.contentDialog.addEventListener('cancel',(event) => { event.preventDefault(); closeDialog(ui.contentDialog); }); document.getElementById('newCustomWork').addEventListener('click',() => { const opener=ui.contentDialog._opener; ui.contentDialog.close(); startCustomWork(opener); }); document.getElementById('closeEdit').addEventListener('click',() => closeDialog(ui.editDialog)); ui.editDialog.addEventListener('cancel',(event) => { event.preventDefault(); closeDialog(ui.editDialog); }); ui.editForm.addEventListener('submit',(event) => { event.preventDefault(); const values=new FormData(ui.editForm); const valuesToSave={title:values.get('title').trim(),author:values.get('author').trim(),dynasty:values.get('dynasty').trim(),stage:values.get('stage').trim() || '自建',text:values.get('text'),anchors:parseAnchors(values.get('anchors'))}; if (state.draft) { const work={...state.draft,...valuesToSave}; state.works.unshift(work); state.selectedId=work.id; state.stageFilter='all'; state.dynastyFilter='all'; } else Object.assign(selectedWork(),valuesToSave); state.draft=null; resetTokens(); persistLibrary(); sound.apply(); renderAll(); closeDialog(ui.editDialog); toast('已保存到此浏览器'); }); document.addEventListener('keydown',(event) => { if (event.key!=='Escape') return; if (ui.copyDialog.open) { event.preventDefault(); closeDialog(ui.copyDialog); } else if (ui.previewDialog.open) { event.preventDefault(); closeDialog(ui.previewDialog); } else if (ui.exportDialog.open) { event.preventDefault(); closeDialog(ui.exportDialog); } else if (ui.editDialog.open) { event.preventDefault(); closeDialog(ui.editDialog); } else if (ui.contentDialog.open) { event.preventDefault(); closeDialog(ui.contentDialog); } });
-document.getElementById('newWork').addEventListener('click',() => startCustomWork(null)); document.getElementById('deleteWork').addEventListener('click',() => { if (state.draft) return closeDialog(ui.editDialog); if (state.works.length<2) return toast('至少保留一篇内容'); state.works=state.works.filter((work) => work.id!==state.selectedId); state.selectedId=state.works[0].id; resetTokens(); persistLibrary(); sound.back(); renderAll(); closeDialog(ui.editDialog); toast('已删除当前篇目'); }); document.getElementById('importLibrary').addEventListener('click',() => { ui.contentDialog.close(); ui.libraryFile.click(); }); ui.libraryFile.addEventListener('change',(event) => { const [file]=event.target.files; if (file) importLibrary(file); event.target.value=''; }); document.getElementById('exportLibrary').addEventListener('click',() => { const link=document.createElement('a'); const url=URL.createObjectURL(new Blob([JSON.stringify(state.works,null,2)],{type:'application/json'})); link.href=url; link.download='课堂挖空内容库.json'; link.click(); release(url); ui.contentDialog.close(); sound.apply(); toast('内容库 JSON 已开始下载'); });
-ui.soundToggle.addEventListener('click',() => { sound.muted=!sound.muted; persistSettings(); renderSoundToggle(); if (!sound.muted) sound.tick(); toast(sound.muted?'交互音效已关闭':'交互音效已开启'); });
-document.querySelectorAll('.task-tab').forEach((button) => button.addEventListener('click',() => selectView(button.dataset.view)));
-document.getElementById('themeToggle').addEventListener('click',() => { const dark=document.documentElement.dataset.theme!=='dark'; document.documentElement.dataset.theme=dark?'dark':'light'; document.documentElement.style.colorScheme=dark?'dark':'light'; sound.tick(); renderPreview(); });
-function loadBundledLibrary() { if (state.hasLocalLibrary) { ui.libraryStatus.textContent=`已载入本地内容库 · ${state.works.length} 篇`; return; } if (!Array.isArray(DEFAULT_LIBRARY) || !DEFAULT_LIBRARY.length) { ui.libraryStatus.textContent='使用内置示例内容库'; return; } state.works=structuredClone(DEFAULT_LIBRARY); if (!state.works.some((work) => work.id===state.selectedId)) state.selectedId=state.works[0].id; resetTokens(); ui.libraryStatus.textContent=`已载入课堂内容库 · ${state.works.length} 篇`; renderAll(); }
-resetTokens(); renderAll(); loadBundledLibrary();
+const dom = {
+    workspaceShell: byId('workspaceShell'),
+    workSwitcherBtn: byId('workSwitcherBtn'),
+    workSwitcherTitle: byId('workSwitcherTitle'),
+    workSwitcherMeta: byId('workSwitcherMeta'),
+    mobilePaneSwitch: byId('mobilePaneSwitch'),
+    blankSummary: byId('blankSummary'),
+    undoBtn: byId('undoBtn'),
+    redoBtn: byId('redoBtn'),
+    inspectorToggleBtn: byId('inspectorToggleBtn'),
+    soundToggleBtn: byId('soundToggleBtn'),
+    themeToggleBtn: byId('themeToggleBtn'),
+    exportBtn: byId('exportBtn'),
+    workMeta: byId('workMeta'),
+    workTitle: byId('workTitle'),
+    workAuthor: byId('workAuthor'),
+    quickEditWorkBtn: byId('quickEditWorkBtn'),
+    textEditor: byId('textEditor'),
+    strategyControl: byId('strategyControl'),
+    strategyParams: byId('strategyParams'),
+    pageEstimate: byId('pageEstimate'),
+    pageBadge: byId('pageBadge'),
+    openLightboxBtn: byId('openLightboxBtn'),
+    pagePreviewList: byId('pagePreviewList'),
+    ratioControl: byId('ratioControl'),
+    customRatio: byId('customRatio'),
+    blankStyleControl: byId('blankStyleControl'),
+    fontFamily: byId('fontFamily'),
+    importFontBtn: byId('importFontBtn'),
+    fontFile: byId('fontFile'),
+    fontStatus: byId('fontStatus'),
+    paperSwatches: byId('paperSwatches'),
+    exportBackground: byId('exportBackground'),
+    paragraphModeControl: byId('paragraphModeControl'),
+    paragraphModeStatus: byId('paragraphModeStatus'),
+    titleModeControl: byId('titleModeControl'),
+    titleModeStatus: byId('titleModeStatus'),
+    fontSize: byId('fontSize'),
+    fontSizeOutput: byId('fontSizeOutput'),
+    lineHeight: byId('lineHeight'),
+    lineHeightOutput: byId('lineHeightOutput'),
+    marginRatio: byId('marginRatio'),
+    marginOutput: byId('marginOutput'),
+    exportDialog: byId('exportDialog'),
+    exportSummary: byId('exportSummary'),
+    closeExportBtn: byId('closeExportBtn'),
+    downloadAllBtn: byId('downloadAllBtn'),
+    downloadCurrentBtn: byId('downloadCurrentBtn'),
+    copyTextBtn: byId('copyTextBtn'),
+    copyTextPreview: byId('copyTextPreview'),
+    previewDialog: byId('previewDialog'),
+    closePreviewBtn: byId('closePreviewBtn'),
+    previewDialogPages: byId('previewDialogPages'),
+    toast: byId('toast')
+};
+
+let toastId = 0;
+function toast(message) {
+    const id = ++toastId;
+    dom.toast.textContent = message;
+    dom.toast.classList.add('show');
+    const anim = dom.toast.animate(
+        [
+            { opacity: 0, transform: 'translate(-50%, 16px)' },
+            { opacity: 1, transform: 'translate(-50%, 0)', offset: 0.12 },
+            { opacity: 1, transform: 'translate(-50%, 0)', offset: 0.85 },
+            { opacity: 0, transform: 'translate(-50%, 16px)' }
+        ],
+        { duration: 2100, easing: 'cubic-bezier(0.23, 1, 0.32, 1)' }
+    );
+    anim.finished.catch(() => {}).then(() => {
+        if (id === toastId) dom.toast.classList.remove('show');
+    });
+}
+
+let wenkaiStatus = isWenkaiLoaded() ? 'ready' : 'idle';
+function updateFontStatus() {
+    if (state.fontChoice === 'custom') {
+        dom.fontStatus.textContent = state.customFontName
+            ? `已载入临时字体“${state.customFontName}”。`
+            : '导入本地字体文件（仅本次页面有效）。';
+        return;
+    }
+    if (state.fontChoice === 'wenkai') {
+        if (wenkaiStatus === 'loading') dom.fontStatus.textContent = '正在按需加载霞鹜文楷…';
+        else if (wenkaiStatus === 'error') dom.fontStatus.textContent = '字体加载失败，已回退系统衬线。';
+        else dom.fontStatus.textContent = '已启用内置霞鹜文楷（SIL OFL 1.1）。';
+        return;
+    }
+    dom.fontStatus.textContent = '使用系统字体，零首屏加载开销。';
+}
+
+const preview = createPreviewController({
+    store,
+    elements: {
+        pageEstimate: dom.pageEstimate,
+        pageBadge: dom.pageBadge,
+        pagePreviewList: dom.pagePreviewList
+    },
+    onFontStateChange(status) {
+        wenkaiStatus = status;
+        updateFontStatus();
+        if (status === 'ready') clearGlyphMeasureCache();
+    }
+});
+
+/* ---------- Persistent Character DOM Pool ---------- */
+let charNodes = [];
+let renderedWorkSignature = '';
+
+function buildEditorPool() {
+    const work = store.selectedWork();
+    const signature = `${work?.id ?? ''}:${work?.text ?? ''}`;
+    if (signature === renderedWorkSignature && charNodes.length === state.tokens.length) {
+        syncEditorBlanks();
+        return;
+    }
+    renderedWorkSignature = signature;
+    const fragment = document.createDocumentFragment();
+    charNodes = state.tokens.map((token) => {
+        const span = document.createElement('span');
+        span.dataset.index = String(token.index);
+        if (token.character === '\n') {
+            span.className = 'char-node type-newline';
+            span.setAttribute('aria-hidden', 'true');
+        } else if (isPunctuation(token)) {
+            span.className = 'char-node type-punctuation';
+            span.textContent = token.character;
+            span.setAttribute('aria-hidden', 'true');
+        } else if (/^\s$/u.test(token.character)) {
+            span.className = 'char-node type-punctuation';
+            span.textContent = token.character;
+        } else {
+            span.className = 'char-node type-char';
+            span.textContent = token.character;
+            span.tabIndex = -1;
+            span.setAttribute('role', 'button');
+            span.setAttribute('aria-pressed', String(Boolean(token.blank)));
+            span.setAttribute('aria-label', `${token.character}${token.blank ? '，已留白' : '，未留白'}`);
+            if (token.blank) span.classList.add('is-blank');
+        }
+        fragment.append(span);
+        return span;
+    });
+    const firstChar = charNodes.find((node) => node.classList.contains('type-char'));
+    if (firstChar) firstChar.tabIndex = 0;
+    dom.textEditor.replaceChildren(fragment);
+    dom.textEditor.dataset.blankStyle = state.blankStyle;
+    updateBlankMetrics();
+}
+
+function syncEditorBlanks() {
+    dom.textEditor.dataset.blankStyle = state.blankStyle;
+    for (let index = 0; index < state.tokens.length; index += 1) {
+        const token = state.tokens[index];
+        const node = charNodes[index];
+        if (!node || !node.classList.contains('type-char')) continue;
+        const blank = Boolean(token.blank);
+        if (node.classList.contains('is-blank') !== blank) {
+            node.classList.toggle('is-blank', blank);
+            node.setAttribute('aria-pressed', String(blank));
+            node.setAttribute('aria-label', `${token.character}${blank ? '，已留白' : '，未留白'}`);
+        }
+    }
+    updateBlankMetrics();
+}
+
+function updateBlankMetrics() {
+    let blanked = 0;
+    let total = 0;
+    for (const token of state.tokens) {
+        if (isBlankable(token)) {
+            total += 1;
+            if (token.blank) blanked += 1;
+        }
+    }
+    const percent = total ? Math.round((blanked / total) * 100) : 0;
+    dom.blankSummary.textContent = `已留白 ${blanked} / ${total} 字 · ${percent}%`;
+    dom.undoBtn.disabled = !history.canUndo();
+    dom.redoBtn.disabled = !history.canRedo();
+}
+
+/* ---------- Header, Theme & Inspector Controls ---------- */
+function renderHeader() {
+    const work = store.selectedWork();
+    if (!work) return;
+    dom.workSwitcherTitle.textContent = work.title;
+    dom.workSwitcherMeta.textContent = work.author || work.dynasty || '自建';
+    dom.workTitle.textContent = work.title;
+    dom.workAuthor.textContent = work.author || '未署名';
+    dom.workMeta.textContent = [work.stage, work.dynasty].filter(Boolean).join(' · ') || '本机自建';
+}
+
+function renderSoundToggle() {
+    const muted = sound.muted;
+    dom.soundToggleBtn.setAttribute('aria-pressed', String(!muted));
+    dom.soundToggleBtn.setAttribute('aria-label', muted ? '开启交互音效' : '关闭交互音效');
+    dom.soundToggleBtn.innerHTML = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M4 10v4h4l5 4V6L8 10H4Z"/>${
+        muted
+            ? '<path d="m17 9 4 6m0-6-4 6"/>'
+            : '<path d="M16.5 9.2a4.2 4.2 0 0 1 0 5.6M19 6.8a7.4 7.4 0 0 1 0 10.4"/>'
+    }</svg>`;
+}
+
+function renderThemeToggle() {
+    const isDark = document.documentElement.dataset.theme === 'dark';
+    dom.themeToggleBtn.setAttribute('aria-label', isDark ? '切换为浅色外观' : '切换为深色外观');
+    dom.themeToggleBtn.innerHTML = isDark
+        ? '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32 1.41-1.41"/></svg>'
+        : '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a9 9 0 1 0 9 9 7 7 0 0 1-9-9Z"/></svg>';
+}
+
+function renderWorkspaceChrome() {
+    dom.workspaceShell.dataset.inspector = state.inspectorOpen ? 'open' : 'closed';
+    dom.workspaceShell.dataset.pane = state.mobilePane;
+    dom.inspectorToggleBtn.setAttribute('aria-pressed', String(state.inspectorOpen));
+    dom.mobilePaneSwitch.querySelectorAll('[data-pane]').forEach((btn) => {
+        const active = btn.dataset.pane === state.mobilePane;
+        btn.classList.toggle('is-active', active);
+        btn.setAttribute('aria-selected', String(active));
+    });
+}
+
+function renderInspectorControls() {
+    dom.fontSize.value = String(state.fontSize);
+    dom.fontSizeOutput.textContent = `${state.fontSize} px`;
+    dom.lineHeight.value = String(state.lineHeight);
+    dom.lineHeightOutput.textContent = state.lineHeight.toFixed(2);
+    dom.marginRatio.value = String(state.marginRatio);
+    dom.marginOutput.textContent = `${state.marginRatio}%`;
+    dom.exportBackground.value = state.background;
+    dom.fontFamily.value = state.fontChoice;
+
+    const isCustomRatio = /^\d+(?:\.\d+)?:\d+(?:\.\d+)?$/u.test(state.ratio) && !['16:9', '4:3'].includes(state.ratio);
+    dom.customRatio.value = isCustomRatio ? state.ratio : '';
+
+    dom.ratioControl.querySelectorAll('[data-ratio]').forEach((btn) => {
+        btn.classList.toggle('is-active', btn.dataset.ratio === state.ratio);
+    });
+    dom.blankStyleControl.querySelectorAll('[data-style]').forEach((btn) => {
+        btn.classList.toggle('is-active', btn.dataset.style === state.blankStyle);
+    });
+    dom.paragraphModeControl.querySelectorAll('[data-paragraph-mode]').forEach((btn) => {
+        btn.classList.toggle('is-active', btn.dataset.paragraphMode === state.paragraphMode);
+    });
+    dom.titleModeControl.querySelectorAll('[data-title-mode]').forEach((btn) => {
+        btn.classList.toggle('is-active', btn.dataset.titleMode === state.titleMode);
+    });
+    dom.paperSwatches.querySelectorAll('[data-color]').forEach((btn) => {
+        btn.classList.toggle('is-active', btn.dataset.color.toLowerCase() === state.background.toLowerCase());
+    });
+
+    dom.paragraphModeStatus.textContent = state.paragraphMode === 'page'
+        ? '每段独立一页；超长单段会在后续页延续。'
+        : '段落之间留白，能放下时整段不拆页。';
+    dom.titleModeStatus.textContent = state.titleMode === 'first'
+        ? '仅首页显示篇名与作者，后续页直接正文。'
+        : '每页顶部显示篇名与作者。';
+    updateFontStatus();
+}
+
+/* ---------- Reactive Floating Strategy Dock ---------- */
+let strategySessionId = null;
+let strategyPopoverOpen = false;
+
+function stepperHtml(label, key, value) {
+    return `<div class="param-group"><span>${label}</span><button class="step-btn" type="button" data-step="${key}" data-dir="-1" aria-label="减少${label}">−</button><strong class="tabular">${value}</strong><button class="step-btn" type="button" data-step="${key}" data-dir="1" aria-label="增加${label}">+</button></div>`;
+}
+
+function renderStrategyParams() {
+    const cfg = state.strategyConfig;
+    const s = state.strategy;
+    let html = '';
+
+    if (strategyPopoverOpen && s === 'interval') {
+        html = `${stepperHtml('间隔字数', 'interval.gap', cfg.interval.gap)}${stepperHtml('连续挖空', 'interval.length', cfg.interval.length)}`;
+    } else if (strategyPopoverOpen && s === 'word-type') {
+        html = `<div class="seg-row"><button class="seg-btn ${cfg.wordType.type === 'content' ? 'is-active' : ''}" type="button" data-word-type="content">实词</button><button class="seg-btn ${cfg.wordType.type === 'function' ? 'is-active' : ''}" type="button" data-word-type="function">虚词</button></div><label class="param-group"><span>留存</span><input class="param-range" id="keepRatioInput" type="range" min="0" max="100" step="10" value="${Math.round(cfg.wordType.keepRatio * 100)}"><output class="tabular">${Math.round(cfg.wordType.keepRatio * 100)}%</output></label>`;
+    } else if (strategyPopoverOpen && s === 'sentence') {
+        html = `<div class="seg-row"><button class="seg-btn ${cfg.sentence.mode === 'start' ? 'is-active' : ''}" type="button" data-sentence-mode="start">句首</button><button class="seg-btn ${cfg.sentence.mode === 'end' ? 'is-active' : ''}" type="button" data-sentence-mode="end">句尾</button></div>${stepperHtml('每句字数', 'sentence.count', cfg.sentence.count)}`;
+    } else if (strategyPopoverOpen && s === 'random') {
+        html = `<div class="seg-row"><button class="seg-btn ${cfg.random.distribution === 'even' ? 'is-active' : ''}" type="button" data-distribution="even">均匀</button><button class="seg-btn ${cfg.random.distribution === 'random' ? 'is-active' : ''}" type="button" data-distribution="random">随机</button></div><label class="param-group"><span>比例</span><input class="param-range" id="strategyRatioInput" type="range" min="10" max="90" step="5" value="${Math.round(cfg.random.ratio * 100)}"><output class="tabular">${Math.round(cfg.random.ratio * 100)}%</output></label><button class="quiet-chip" type="button" data-reshuffle="1">重抽</button>`;
+    }
+
+    if (html) {
+        dom.strategyParams.innerHTML = html;
+        dom.strategyParams.hidden = false;
+    } else {
+        dom.strategyParams.hidden = true;
+        dom.strategyParams.innerHTML = '';
+    }
+}
+
+function renderStrategyDock() {
+    dom.strategyControl.querySelectorAll('[data-strategy]').forEach((btn) => {
+        btn.classList.toggle('is-active', btn.dataset.strategy === state.strategy);
+    });
+    renderStrategyParams();
+}
+
+function applyStrategy(strategy, { sessionId = null } = {}) {
+    history.snapshot(state.tokens, { sessionId });
+    if (strategy === 'interval') state.tokens = applyInterval(state.tokens, state.strategyConfig.interval);
+    else if (strategy === 'random') state.tokens = applyRandom(state.tokens, state.strategyConfig.random);
+    else if (strategy === 'word-type') state.tokens = applyWordType(state.tokens, state.strategyConfig.wordType);
+    else if (strategy === 'sentence') state.tokens = applySentenceEdges(state.tokens, state.strategyConfig.sentence);
+    else if (strategy === 'middle') state.tokens = applyMiddle(state.tokens);
+    else if (strategy === 'all') state.tokens = applyAll(state.tokens);
+    else state.tokens = state.tokens.map((token) => ({ ...token, blank: false }));
+    store.persistSettings();
+    syncEditorBlanks();
+    preview.schedule();
+}
+
+/* ---------- Library Sheet & Lifecycle ---------- */
+const librarySheet = createLibrarySheet({
+    store,
+    dialog: byId('libraryDialog'),
+    sound,
+    onToast: toast,
+    elements: {
+        banner: byId('libraryBanner'),
+        browsePane: byId('libraryBrowsePane'),
+        editPane: byId('editWorkForm'),
+        searchInput: byId('searchWorks'),
+        resultCount: byId('libraryResultCount'),
+        stageFilterBar: byId('stageFilterBar'),
+        dynastyFilter: byId('dynastyFilter'),
+        list: byId('libraryList'),
+        newWorkBtn: byId('newCustomWorkBtn'),
+        editCurrentBtn: byId('editCurrentWorkBtn'),
+        backToBrowseBtn: byId('backToBrowseBtn'),
+        closeBtns: document.querySelectorAll('[data-close-library]'),
+        importBtn: byId('importLibraryBtn'),
+        exportBtn: byId('exportLibraryBtn'),
+        fileInput: byId('libraryFile'),
+        form: byId('editWorkForm'),
+        editHeading: byId('editWorkHeading'),
+        deleteWorkBtn: byId('deleteWorkBtn')
+    },
+    onSelectWork(id) {
+        if (!state.works.some((work) => work.id === id)) return;
+        state.selectedId = id;
+        strategySessionId = null;
+        strategyPopoverOpen = false;
+        store.resetTokens();
+        store.persistSettings();
+        sound.tick();
+        renderAll();
+    },
+    onLibraryMutated() {
+        strategySessionId = null;
+        strategyPopoverOpen = false;
+        renderAll();
+    }
+});
+
+function performUndo() {
+    const prev = history.undo(state.tokens);
+    if (!prev) return;
+    state.tokens = prev;
+    strategySessionId = null;
+    sound.back();
+    syncEditorBlanks();
+    preview.schedule();
+}
+
+function performRedo() {
+    const next = history.redo(state.tokens);
+    if (!next) return;
+    state.tokens = next;
+    strategySessionId = null;
+    sound.tick();
+    syncEditorBlanks();
+    preview.schedule();
+}
+
+function renderAll() {
+    renderHeader();
+    buildEditorPool();
+    renderStrategyDock();
+    renderInspectorControls();
+    renderWorkspaceChrome();
+    renderSoundToggle();
+    renderThemeToggle();
+    preview.renderNow();
+}
+
+/* ---------- Event Wiring ---------- */
+dom.workSwitcherBtn.addEventListener('click', (event) => {
+    sound.tick();
+    librarySheet.openBrowse(event.currentTarget);
+});
+dom.quickEditWorkBtn.addEventListener('click', () => {
+    sound.tick();
+    librarySheet.openEdit(false);
+});
+
+dom.mobilePaneSwitch.addEventListener('click', (event) => {
+    const btn = event.target.closest('[data-pane]');
+    if (!btn || btn.dataset.pane === state.mobilePane) return;
+    state.mobilePane = btn.dataset.pane;
+    store.persistSettings();
+    sound.tick();
+    renderWorkspaceChrome();
+    if (state.mobilePane === 'preview') preview.schedule();
+});
+
+dom.inspectorToggleBtn.addEventListener('click', () => {
+    state.inspectorOpen = !state.inspectorOpen;
+    store.persistSettings();
+    sound.tick();
+    renderWorkspaceChrome();
+    if (state.inspectorOpen) preview.schedule();
+});
+
+dom.undoBtn.addEventListener('click', performUndo);
+dom.redoBtn.addEventListener('click', performRedo);
+
+dom.soundToggleBtn.addEventListener('click', () => {
+    sound.muted = !sound.muted;
+    state.muted = sound.muted;
+    store.persistSettings();
+    renderSoundToggle();
+    if (!sound.muted) sound.tick();
+    toast(sound.muted ? '交互音效已关闭' : '交互音效已开启');
+});
+
+function setColorMode(mode) {
+    const dark = mode === 'dark';
+    document.documentElement.dataset.theme = mode;
+    document.documentElement.style.colorScheme = mode;
+    const meta = document.getElementById('metaThemeColor');
+    if (meta) meta.content = dark ? '#000000' : '#ffffff';
+    try { localStorage.setItem(COLOR_MODE_KEY, mode); } catch {}
+    renderThemeToggle();
+}
+
+dom.themeToggleBtn.addEventListener('click', () => {
+    const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+    setColorMode(next);
+    sound.tick();
+});
+
+/* Direct Manipulation Pointer Drag on Persistent DOM */
+function charIndexFromEvent(event) {
+    const target = document.elementFromPoint(event.clientX, event.clientY)?.closest?.('.char-node.type-char');
+    return target ? Number(target.dataset.index) : null;
+}
+
+dom.textEditor.addEventListener('pointerdown', (event) => {
+    const index = charIndexFromEvent(event);
+    if (!Number.isInteger(index) || !isBlankable(state.tokens[index]) || event.button > 0) return;
+    event.preventDefault();
+    strategySessionId = null;
+    history.snapshot(state.tokens);
+    const force = !state.tokens[index].blank;
+    state.tokens = toggleRange(state.tokens, index, index, force);
+    syncEditorBlanks();
+    preview.schedule();
+    sound.tick();
+    state.drag = { id: event.pointerId, last: index, force };
+    dom.textEditor.setPointerCapture(event.pointerId);
+});
+
+dom.textEditor.addEventListener('pointermove', (event) => {
+    if (state.drag?.id !== event.pointerId) return;
+    const index = charIndexFromEvent(event);
+    if (!Number.isInteger(index) || index === state.drag.last) return;
+    state.tokens = toggleRange(state.tokens, state.drag.last, index, state.drag.force);
+    state.drag.last = index;
+    syncEditorBlanks();
+    preview.schedule();
+    sound.tick();
+});
+
+['pointerup', 'pointercancel', 'lostpointercapture'].forEach((type) => {
+    dom.textEditor.addEventListener(type, (event) => {
+        if (state.drag?.id === event.pointerId) state.drag = null;
+    });
+});
+
+dom.textEditor.addEventListener('keydown', (event) => {
+    const current = event.target.closest('.char-node.type-char');
+    if (!current) return;
+    if (event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault();
+        const index = Number(current.dataset.index);
+        if (!Number.isInteger(index) || !isBlankable(state.tokens[index])) return;
+        strategySessionId = null;
+        history.snapshot(state.tokens);
+        state.tokens = toggleRange(state.tokens, index, index, !state.tokens[index].blank);
+        syncEditorBlanks();
+        preview.schedule();
+        sound.tick();
+        return;
+    }
+    if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return;
+    event.preventDefault();
+    const chars = charNodes.filter((node) => node.classList.contains('type-char'));
+    const pos = chars.indexOf(current);
+    if (pos < 0) return;
+    const nextPos = event.key === 'ArrowRight'
+        ? Math.min(chars.length - 1, pos + 1)
+        : Math.max(0, pos - 1);
+    const nextNode = chars[nextPos];
+    if (nextNode && nextNode !== current) {
+        current.tabIndex = -1;
+        nextNode.tabIndex = 0;
+        nextNode.focus();
+    }
+});
+
+/* Floating Strategy Dock Interactions */
+const PARAM_STRATEGIES = new Set(['interval', 'word-type', 'sentence', 'random']);
+dom.strategyControl.addEventListener('click', (event) => {
+    const btn = event.target.closest('[data-strategy]');
+    if (!btn) return;
+    const strategy = btn.dataset.strategy;
+    const sameStrategy = strategy === state.strategy;
+    state.strategy = strategy;
+
+    if (PARAM_STRATEGIES.has(strategy)) {
+        if (sameStrategy) {
+            strategyPopoverOpen = !strategyPopoverOpen;
+            sound.tick();
+            renderStrategyDock();
+            return;
+        }
+        strategyPopoverOpen = true;
+        strategySessionId = `${strategy}-${Date.now()}`;
+        applyStrategy(strategy, { sessionId: strategySessionId });
+        sound.apply();
+    } else {
+        strategyPopoverOpen = false;
+        strategySessionId = null;
+        applyStrategy(strategy);
+        sound.apply();
+    }
+    renderStrategyDock();
+});
+
+dom.strategyParams.addEventListener('click', (event) => {
+    const stepBtn = event.target.closest('[data-step]');
+    if (stepBtn) {
+        const [family, key] = stepBtn.dataset.step.split('.');
+        const maxVal = key === 'count' ? 12 : 8;
+        const nextVal = Math.max(1, Math.min(maxVal, state.strategyConfig[family][key] + Number(stepBtn.dataset.dir)));
+        state.strategyConfig[family][key] = nextVal;
+        sound.tick();
+        applyStrategy(state.strategy, { sessionId: strategySessionId });
+        renderStrategyParams();
+        return;
+    }
+
+    const distBtn = event.target.closest('[data-distribution]');
+    if (distBtn) {
+        state.strategyConfig.random.distribution = distBtn.dataset.distribution;
+        sound.tick();
+        applyStrategy('random', { sessionId: strategySessionId });
+        renderStrategyParams();
+        return;
+    }
+
+    const typeBtn = event.target.closest('[data-word-type]');
+    if (typeBtn) {
+        state.strategyConfig.wordType.type = typeBtn.dataset.wordType;
+        sound.tick();
+        applyStrategy('word-type', { sessionId: strategySessionId });
+        renderStrategyParams();
+        return;
+    }
+
+    const modeBtn = event.target.closest('[data-sentence-mode]');
+    if (modeBtn) {
+        state.strategyConfig.sentence.mode = modeBtn.dataset.sentenceMode;
+        sound.tick();
+        applyStrategy('sentence', { sessionId: strategySessionId });
+        renderStrategyParams();
+        return;
+    }
+
+    if (event.target.closest('[data-reshuffle]')) {
+        strategySessionId = `random-${Date.now()}`;
+        sound.apply();
+        applyStrategy('random', { sessionId: strategySessionId });
+    }
+});
+
+dom.strategyParams.addEventListener('input', (event) => {
+    if (event.target.id === 'strategyRatioInput') {
+        state.strategyConfig.random.ratio = Number(event.target.value) / 100;
+        const out = event.target.parentElement?.querySelector('output');
+        if (out) out.textContent = `${event.target.value}%`;
+        applyStrategy('random', { sessionId: strategySessionId });
+    } else if (event.target.id === 'keepRatioInput') {
+        state.strategyConfig.wordType.keepRatio = Number(event.target.value) / 100;
+        const out = event.target.parentElement?.querySelector('output');
+        if (out) out.textContent = `${event.target.value}%`;
+        applyStrategy('word-type', { sessionId: strategySessionId });
+    }
+});
+
+/* Inspector Layout Controls */
+['fontSize', 'lineHeight', 'marginRatio'].forEach((key) => {
+    dom[key].addEventListener('input', (event) => {
+        state[key] = Number(event.target.value);
+        store.persistSettings();
+        renderInspectorControls();
+        preview.schedule();
+    });
+});
+
+dom.ratioControl.addEventListener('click', (event) => {
+    const btn = event.target.closest('[data-ratio]');
+    if (!btn) return;
+    state.ratio = btn.dataset.ratio;
+    sound.tick();
+    store.persistSettings();
+    renderInspectorControls();
+    preview.schedule();
+});
+
+dom.customRatio.addEventListener('change', (event) => {
+    const value = event.target.value.trim().replace(/\s/g, '');
+    if (!value) return;
+    if (!/^\d+(?:\.\d+)?:\d+(?:\.\d+)?$/u.test(value)) {
+        sound.error();
+        toast('请输入如 3:2 的比例');
+        return;
+    }
+    state.ratio = value;
+    store.persistSettings();
+    renderInspectorControls();
+    preview.schedule();
+});
+
+dom.blankStyleControl.addEventListener('click', (event) => {
+    const btn = event.target.closest('[data-style]');
+    if (!btn) return;
+    state.blankStyle = btn.dataset.style;
+    sound.tick();
+    store.persistSettings();
+    syncEditorBlanks();
+    renderInspectorControls();
+    preview.schedule();
+});
+
+dom.paragraphModeControl.addEventListener('click', (event) => {
+    const btn = event.target.closest('[data-paragraph-mode]');
+    if (!btn) return;
+    state.paragraphMode = btn.dataset.paragraphMode === 'page' ? 'page' : 'newline';
+    sound.tick();
+    store.persistSettings();
+    renderInspectorControls();
+    preview.schedule();
+});
+
+dom.titleModeControl.addEventListener('click', (event) => {
+    const btn = event.target.closest('[data-title-mode]');
+    if (!btn) return;
+    state.titleMode = btn.dataset.titleMode === 'first' ? 'first' : 'every';
+    sound.tick();
+    store.persistSettings();
+    renderInspectorControls();
+    preview.schedule();
+});
+
+dom.paperSwatches.addEventListener('click', (event) => {
+    const btn = event.target.closest('[data-color]');
+    if (!btn) return;
+    state.background = btn.dataset.color;
+    sound.tick();
+    store.persistSettings();
+    renderInspectorControls();
+    preview.schedule();
+});
+
+dom.exportBackground.addEventListener('input', (event) => {
+    state.background = event.target.value;
+    store.persistSettings();
+    renderInspectorControls();
+    preview.schedule();
+});
+
+dom.fontFamily.addEventListener('change', async (event) => {
+    const nextChoice = event.target.value;
+    if (nextChoice === 'custom' && !state.customFontName) {
+        event.target.value = state.fontChoice;
+        dom.fontFile.click();
+        return;
+    }
+    state.fontChoice = nextChoice;
+    clearGlyphMeasureCache();
+    store.persistSettings();
+    renderInspectorControls();
+    if (nextChoice === 'wenkai' && !isWenkaiLoaded()) {
+        await ensureWenkaiFont({
+            onStatus: (status) => {
+                wenkaiStatus = status;
+                updateFontStatus();
+            }
+        });
+    }
+    preview.schedule();
+});
+
+dom.importFontBtn.addEventListener('click', () => dom.fontFile.click());
+dom.fontFile.addEventListener('change', async (event) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    const result = await preview.importCustomFont(file);
+    if (result.ok) {
+        sound.apply();
+        renderInspectorControls();
+        toast(`已临时载入 ${result.fileName}`);
+    } else {
+        sound.error();
+        toast('未能载入该字体文件');
+    }
+});
+
+/* Lightbox Preview & Unified Export Dialog */
+let exportOpener = null;
+let previewOpener = null;
+
+function openExportDialog(opener) {
+    exportOpener = opener ?? document.activeElement;
+    const layout = preview.computeLayout();
+    const work = store.selectedWork();
+    dom.exportSummary.textContent = `${work?.title || ''} · 共 ${layout.pages.length} 页（${layout.spec.width}×${layout.spec.height} · 字号 ${state.fontSize}px）`;
+    dom.copyTextPreview.value = preview.buildCopyText();
+    if (!dom.exportDialog.open) dom.exportDialog.showModal();
+}
+
+function closeExportDialog() {
+    if (!dom.exportDialog.open) return;
+    dom.exportDialog.close();
+    if (exportOpener?.isConnected) exportOpener.focus();
+}
+
+function openPreviewLightbox(pageIndex = 0, opener = null) {
+    previewOpener = opener ?? document.activeElement;
+    preview.renderLightbox(dom.previewDialogPages, pageIndex);
+    if (!dom.previewDialog.open) dom.previewDialog.showModal();
+}
+
+function closePreviewLightbox() {
+    if (!dom.previewDialog.open) return;
+    dom.previewDialog.close();
+    if (previewOpener?.isConnected) previewOpener.focus();
+}
+
+dom.exportBtn.addEventListener('click', (event) => {
+    sound.tick();
+    openExportDialog(event.currentTarget);
+});
+dom.closeExportBtn.addEventListener('click', closeExportDialog);
+dom.exportDialog.addEventListener('cancel', (event) => {
+    event.preventDefault();
+    closeExportDialog();
+});
+
+dom.downloadCurrentBtn.addEventListener('click', async () => {
+    const ok = await preview.downloadPage(0);
+    if (ok) {
+        sound.apply();
+        toast('已开始下载第 1 页 PNG');
+    } else {
+        sound.error();
+        toast('PNG 导出失败');
+    }
+});
+
+dom.downloadAllBtn.addEventListener('click', async () => {
+    if (dom.downloadAllBtn.disabled) return;
+    dom.downloadAllBtn.disabled = true;
+    const result = await preview.downloadAllPages();
+    dom.downloadAllBtn.disabled = false;
+    if (result.ok) {
+        sound.apply();
+        closeExportDialog();
+        toast(`已开始下载 ${result.count} 张 PNG`);
+    } else {
+        sound.error();
+        toast('部分页面导出失败，请重试');
+    }
+});
+
+dom.copyTextBtn.addEventListener('click', async () => {
+    const text = dom.copyTextPreview.value;
+    try {
+        await navigator.clipboard.writeText(text);
+    } catch {
+        dom.copyTextPreview.focus();
+        dom.copyTextPreview.select();
+        if (!document.execCommand('copy')) {
+            sound.error();
+            toast('未能自动复制，请手动全选复制');
+            return;
+        }
+    }
+    sound.apply();
+    toast('已复制下划线挖空文本');
+});
+
+dom.pagePreviewList.addEventListener('click', (event) => {
+    const thumb = event.target.closest('.preview-open');
+    if (!thumb) return;
+    sound.tick();
+    openPreviewLightbox(Number(thumb.dataset.pageIndex) || 0, thumb);
+});
+dom.openLightboxBtn.addEventListener('click', (event) => {
+    sound.tick();
+    openPreviewLightbox(0, event.currentTarget);
+});
+dom.closePreviewBtn.addEventListener('click', closePreviewLightbox);
+dom.previewDialog.addEventListener('cancel', (event) => {
+    event.preventDefault();
+    closePreviewLightbox();
+});
+
+/* Keyboard Navigation & Shortcuts */
+document.addEventListener('keydown', (event) => {
+    const mod = event.metaKey || event.ctrlKey;
+    const key = event.key.toLowerCase();
+    const inEditable = ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName || '');
+
+    if (mod && key === 'k') {
+        event.preventDefault();
+        if (librarySheet.isOpen()) librarySheet.close();
+        else librarySheet.openBrowse(dom.workSwitcherBtn);
+        return;
+    }
+
+    if (mod && key === 'e') {
+        event.preventDefault();
+        if (dom.exportDialog.open) closeExportDialog();
+        else openExportDialog(dom.exportBtn);
+        return;
+    }
+
+    if (mod && key === 'i') {
+        event.preventDefault();
+        if (window.innerWidth <= 960) {
+            state.mobilePane = state.mobilePane === 'edit' ? 'preview' : 'edit';
+        } else {
+            state.inspectorOpen = !state.inspectorOpen;
+        }
+        store.persistSettings();
+        renderWorkspaceChrome();
+        if (state.inspectorOpen || state.mobilePane === 'preview') preview.schedule();
+        return;
+    }
+
+    if (mod && key === 'z' && !inEditable && !librarySheet.isOpen()) {
+        event.preventDefault();
+        if (event.shiftKey) performRedo();
+        else performUndo();
+        return;
+    }
+
+    if (mod && key === 'y' && !inEditable && !librarySheet.isOpen()) {
+        event.preventDefault();
+        performRedo();
+        return;
+    }
+
+    if (event.key === ' ' && !inEditable && !librarySheet.isOpen() && !dom.exportDialog.open && document.activeElement?.tagName !== 'BUTTON' && !document.activeElement?.classList?.contains('char-node')) {
+        event.preventDefault();
+        if (dom.previewDialog.open) closePreviewLightbox();
+        else openPreviewLightbox(0, dom.openLightboxBtn);
+        return;
+    }
+
+    if (event.key === 'Escape') {
+        if (dom.previewDialog.open) { event.preventDefault(); closePreviewLightbox(); }
+        else if (dom.exportDialog.open) { event.preventDefault(); closeExportDialog(); }
+        else if (strategyPopoverOpen && !librarySheet.isOpen()) {
+            strategyPopoverOpen = false;
+            renderStrategyParams();
+        }
+    }
+});
+
+/* Initialize */
+store.resetTokens();
+renderAll();

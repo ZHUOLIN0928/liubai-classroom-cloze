@@ -36,7 +36,10 @@ async function readLibrary(path) {
 
 async function copyPublicSource(destination) {
     const ignored = new Set([
-        '.git', '.runtime', 'content-library.json', 'content-library-data.js', 'landing', 'node_modules'
+        '.git', '.github', '.gitignore', '.gitattributes', '.runtime',
+        'LICENSE', 'README.md', 'package.json',
+        'content-library.json', 'content-library-data.js',
+        'docx-engine.js', 'landing', 'node_modules', 'scripts', 'test', 'vendor'
     ]);
     await mkdir(destination, { recursive: true });
     for (const entry of await readdir(sourceDirectory, { withFileTypes: true })) {
@@ -78,35 +81,41 @@ function createOfflineZip(siteDirectory, zipPath) {
 
 const contentPath = requiredOption('--content');
 const outputDirectory = requiredOption('--out');
-const offlineZip = requiredOption('--offline-zip');
+const offlineZipArg = option('--offline-zip');
+const includeOffline = process.argv.includes('--with-offline');
+const offlineZip = offlineZipArg && includeOffline ? resolve(offlineZipArg) : null;
 
 if (
     (inside(sourceDirectory, outputDirectory) && !inside(runtimeDirectory, outputDirectory))
-    || (inside(sourceDirectory, offlineZip) && !inside(runtimeDirectory, offlineZip))
+    || (offlineZip && inside(sourceDirectory, offlineZip) && !inside(runtimeDirectory, offlineZip))
 ) {
     throw new Error('Release output must be outside the public source directory or inside .runtime');
 }
 
 const payload = await readLibrary(contentPath);
 const workbenchDirectory = resolve(outputDirectory, 'workbench');
-const offlineDirectory = resolve(dirname(offlineZip), 'public-site');
 await rm(outputDirectory, { recursive: true, force: true });
-await mkdir(dirname(offlineZip), { recursive: true });
-await rm(offlineZip, { force: true });
-await rm(offlineDirectory, { recursive: true, force: true });
 await mkdir(outputDirectory, { recursive: true });
 await copyLanding(outputDirectory);
 await copyPublicSource(workbenchDirectory);
 await buildLibraryModule(payload, workbenchDirectory);
-await copyPublicSource(offlineDirectory);
-await buildLibraryModule(payload, offlineDirectory);
-createOfflineZip(offlineDirectory, offlineZip);
 
-const zipSize = (await stat(offlineZip)).size;
-process.stdout.write(`${JSON.stringify({
+const result = {
     outputDirectory,
     workbenchDirectory,
-    offlineZip,
-    workCount: payload.works.length,
-    zipSize
-})}\n`);
+    workCount: payload.works.length
+};
+
+if (offlineZip) {
+    const offlineDirectory = resolve(dirname(offlineZip), 'public-site');
+    await mkdir(dirname(offlineZip), { recursive: true });
+    await rm(offlineZip, { force: true });
+    await rm(offlineDirectory, { recursive: true, force: true });
+    await copyPublicSource(offlineDirectory);
+    await buildLibraryModule(payload, offlineDirectory);
+    createOfflineZip(offlineDirectory, offlineZip);
+    result.offlineZip = offlineZip;
+    result.zipSize = (await stat(offlineZip)).size;
+}
+
+process.stdout.write(`${JSON.stringify(result)}\n`);
